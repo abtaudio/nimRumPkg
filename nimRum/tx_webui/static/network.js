@@ -1,3 +1,24 @@
+/******************************************************************************
+ * Copyright (C) 2021-2026 AbtAudio AB
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * As a special exception, you may link this program with the nimRumLib
+ * shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+ * AbtAudio AB without those libraries being subject to the GPL-3.0.
+ ******************************************************************************/
+
 (function() {
     'use strict';
 
@@ -51,8 +72,8 @@
             if (d.link_unstable) { notes.push('UNSTABLE'); }
             if (d.channel_disagrees) { notes.push('stale chan report'); }
 
-            // Show what the device itself reports. Absent is not zero — the
-            // UWE5622 driver reports no WIDTH at all.
+            // Show what the device itself reports. Absent is not zero — some
+            // drivers report no WIDTH at all.
             // Chan is the device's own 20 MHz channel, which normally differs
             // from the block centre; the flag compares it against the fleet.
             var chan = d.frequency_mhz;
@@ -96,7 +117,7 @@
             html += '<p class="muted">Fleet median ' + data.fleet_median_mbps
                  + ' Mbps. Flagged SLOW below '
                  + Math.round(data.slow_ratio * 100) + '% of median or '
-                 + data.slow_link_mbps + ' Mbps — the OPis are legitimately '
+                 + data.slow_link_mbps + ' Mbps — single-stream (1x1) radios are legitimately '
                  + 'slower, so this is relative rather than an absolute limit.'
                  + '</p>';
         }

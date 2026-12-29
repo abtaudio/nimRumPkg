@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """
 This code comes from:
 https://github.com/nstansby/rpi-rotary-encoder-python
@@ -7,13 +26,18 @@ It has been sligthly massaged, but no big differences
 So all cred, but no complaints, goes to nstansby (Neal Stansby)
 """
 
-# Class to monitor a rotary encoder and update a value.  You can either read the value when you need it, by calling getValue(), or
-# you can configure a callback which will be called whenever the value changes.
+# Class to monitor a rotary encoder and update a value. You can either read the value
+# when you need it, by calling getValue(), or you can configure a callback which will
+# be called whenever the value changes.
 
 
 try:
     import RPi.GPIO as GPIO
-except:
+except (ImportError, RuntimeError):
+    # Not a Pi, or the package is absent. RPi.GPIO raises RuntimeError, not
+    # ImportError, when it is installed on a board that is not a Raspberry Pi. The
+    # class below degrades to rotaryEncAvailable = False; see the NameError in its
+    # own handler.
     pass
 
 class nimRumRotaryEnc:
@@ -25,16 +49,20 @@ class nimRumRotaryEnc:
         self.state = '00'
         self.direction = None
         self.callback = callback
- 
+
         self.rotaryEncAvailable = False
         try:
             GPIO.setmode(GPIO.BCM)
             GPIO.setup(self.leftPin, GPIO.IN) #, pull_up_down=GPIO.PUD_DOWN)
             GPIO.setup(self.rightPin, GPIO.IN) #, pull_up_down=GPIO.PUD_DOWN)
-            GPIO.add_event_detect(self.leftPin, GPIO.BOTH, callback=self.transitionOccurred)  
-            GPIO.add_event_detect(self.rightPin, GPIO.BOTH, callback=self.transitionOccurred)  
+            GPIO.add_event_detect(self.leftPin, GPIO.BOTH, callback=self.transitionOccurred)
+            GPIO.add_event_detect(self.rightPin, GPIO.BOTH, callback=self.transitionOccurred)
             self.rotaryEncAvailable = True
-        except:
+        # NameError is the load-bearing one: when the import above failed, GPIO is
+        # undefined and the first reference here raises it. The rest are what the
+        # GPIO calls themselves raise on a board that has them but cannot claim
+        # the pins. Exception-based rather than bare so Ctrl-C is not swallowed.
+        except (NameError, RuntimeError, ValueError, AttributeError):
             print("nimRumRotaryEnc NOT enabled, reading " + __file__ + " migth help")
 
     def transitionOccurred(self, channel):

@@ -1,8 +1,27 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Tests for level measurement and volCal derivation.
 
-Regression cover for the "+10 on LFE, -10 on fronts" bug: a subwoofer was
-measured over 200-8000 Hz, where it produces nothing, and its noise-floor
-reading then set the reference for every other speaker.
+A subwoofer measured over the full-range level band (200-8000 Hz) produces
+nothing there, so its noise-floor reading must never set the reference for
+the other speakers. These tests pin that and the dB -> volume-step conversion.
 """
 
 import numpy as np
@@ -56,7 +75,7 @@ class TestComputeRelativeLevel:
         assert level == pytest.approx(-3.0, abs=0.1)
 
     def test_subwoofer_in_full_range_band_reads_noise_floor(self, engine):
-        """The original bug. Kept as documentation of why the band matters."""
+        """Shows why the band must follow the speaker type."""
         tf = _make_tf((25.0, 120.0), level_db=-3.0)
         level = engine.compute_relative_level(tf, speaker_type='full-range')
         assert level < FLOOR_DB + 10.0
@@ -131,7 +150,7 @@ class TestComputeVolAdjustments:
         assert adj['b'] == 12  # +6 dB in 0.5 dB steps
 
     def test_subwoofer_does_not_move_the_mains(self):
-        """The "-10 on fronts" half of the bug."""
+        """A subwoofer must not shift the reference used by the mains."""
         levels = {'fl': 0.0, 'fr': 0.0, 'fc': 0.0, 'lfe': -40.0}
         types = {'fl': 'full-range', 'fr': 'full-range',
                  'fc': 'full-range', 'lfe': 'subwoofer'}
@@ -201,9 +220,8 @@ class TestComputeVolAdjustments:
 class TestVolCalUnits:
     """volCal is in wire volume steps, not dB.
 
-    Writing the dB value straight into volCal applied only half the intended
-    correction on every DAC in the fleet. These tests pin the unit so that
-    cannot silently come back.
+    Writing a dB value straight into volCal would apply only half the intended
+    correction, so these tests pin the unit.
     """
 
     def test_step_size_matches_the_wire(self):

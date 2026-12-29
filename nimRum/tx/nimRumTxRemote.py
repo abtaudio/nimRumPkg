@@ -19,8 +19,8 @@
 # shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
 # AbtAudio AB without those libraries being subject to the GPL-3.0.
 
-# So many hours wasted on various internet tips.
-# Ended up using this one: https://forums.raspberrypi.com/viewtopic.php?t=235256
+# LIRC setup for an IR receiver on a Raspberry Pi, based on
+# https://forums.raspberrypi.com/viewtopic.php?t=235256
 
 # cat /etc/os-release -> bullseye
 #
@@ -49,8 +49,8 @@
 
 try:
     import lirc
-except BaseException as e:
-    print('Loading Python package lirc for remote control failed') #: ' + str(e))
+except BaseException:
+    print('Loading Python package lirc for remote control failed')
 
 class nimRumTxRemote:
     def __init__(self, remote="", up="", down="", mute="", timeError=""):
@@ -66,7 +66,10 @@ class nimRumTxRemote:
             self.lircConn = lirc.LircdConnection(timeout=0.0001)
             self.lircConn.connect()
             self.lircAvailable = True
-        except:
+        # lirc's failure surface is not documented and the module may not have
+        # imported at all (NameError). Any failure means "no remote", which is a
+        # supported state - but Exception rather than bare, so Ctrl-C still works.
+        except Exception:
             print("nimRumTxRemote NOT enabled, reading " + __file__ + " migth help")
 
     def lircCheck(self):
@@ -75,10 +78,12 @@ class nimRumTxRemote:
 
         try:
             keypress = self.lircConn.readline()
-        except:
+        # Polling path: Exception rather than a bare except, which would swallow
+        # KeyboardInterrupt and leave Ctrl-C unable to stop a running TX.
+        except Exception:
             return None
 
-        if keypress != "" and keypress != None:
+        if keypress != "" and keypress is not None:
 
             data = keypress.split()
             # hexcode = data[0]

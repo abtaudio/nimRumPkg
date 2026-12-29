@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """nimRumDeviceRegistry — Persistent device registry built from TX seen-devices.
 
 TX C code tracks all devices that ping (configured or not). This module
@@ -21,19 +40,35 @@ Usage:
 
 import logging
 import os
-import time
 from typing import Dict, List, Optional
 
 import yaml
 
 logger = logging.getLogger(__name__)
 
-# Role bitmask values (match C defines in libPrezoCommPacketDefs.h)
+# Role bitmask values (must match the values in the library's discovery ping)
 ROLE_RX = 0x01
 ROLE_SRC = 0x02
 ROLE_TX = 0x04
 
 _ROLE_NAMES = {ROLE_RX: "rx", ROLE_SRC: "src", ROLE_TX: "tx"}
+
+# Update-method bitmask (must match the values in the library's discovery ping).
+#
+# The method is declared by the device in its discovery ping, not configured here. Two
+# reasons it is not a hand-set field: a hand edit to the YAML is silently lost, because
+# the WebUI holds the registry in memory for its whole process lifetime and the next
+# save() writes memory over the file; and a reported value needs no operator step that
+# can be forgotten when a unit is added.
+UPDATE_WHEEL = 0x01
+UPDATE_IMAGE_PULL = 0x02
+
+_UPDATE_METHOD_NAMES = {UPDATE_WHEEL: "wheel", UPDATE_IMAGE_PULL: "image_pull"}
+
+# What a device that declared nothing is assumed to support. A device on a nimRumLib that
+# predates the field reports 0 here (the field comes out of reserved ping padding), so the
+# default is what keeps such devices deployable with no reflash.
+DEFAULT_UPDATE_METHOD = "wheel"
 
 
 def _roles_to_list(bitmask: int) -> List[str]:
@@ -52,6 +87,13 @@ def _roles_from_list(names: List[str]) -> int:
     for name in names:
         bitmask |= name_to_bit.get(name, 0)
     return bitmask
+
+
+def _update_methods_to_list(bitmask: int) -> List[str]:
+    """Convert an update-method bitmask to a sorted list of method names."""
+    return sorted(
+        name for bit, name in _UPDATE_METHOD_NAMES.items() if bitmask & bit
+    )
 
 
 class DeviceRegistry:
@@ -174,6 +216,18 @@ class DeviceRegistry:
                 entry["version"] = reported
                 changed = True
 
+            # How this device says it can be updated. Stored only when it actually
+            # reported something, so no device acquires a fabricated "wheel" entry that
+            # would later have to be un-stuck. REPLACES rather than accumulating —
+            # unlike roles above, which are OR-ed — because a device whose update path
+            # changes must not keep the old one.
+            update_methods = dev.get("updateMethods", 0)
+            if update_methods:
+                methods_list = _update_methods_to_list(update_methods)
+                if entry.get("update_methods") != methods_list:
+                    entry["update_methods"] = methods_list
+                    changed = True
+
             # Update last_seen (always, but only mark dirty on other changes)
             if last_seen_ns > 0:
                 entry["last_seen"] = last_seen_ns
@@ -211,6 +265,20 @@ class DeviceRegistry:
     def all_devices(self) -> Dict[str, dict]:
         """Return all devices in the registry."""
         return dict(self._devices)
+
+    def get_update_methods(self, hostname: str) -> List[str]:
+        """Update methods the device declared in its ping.
+
+        Args:
+            hostname: Device hostname.
+
+        Returns:
+            The declared method names, or [DEFAULT_UPDATE_METHOD] when the device
+            declared none — which is every device on a nimRumLib that predates the
+            field, so the default is what keeps them deployable.
+        """
+        entry = self._devices.get(hostname) or {}
+        return list(entry.get("update_methods") or [DEFAULT_UPDATE_METHOD])
 
     def get_devices_by_role(self, role: str) -> List[str]:
         """Get list of hostnames that have a specific role."""

@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """nimRumConfigDoc — one documentation file per config file, three ways to read it.
 
 Each config file has a single Markdown document next to the code that owns it:
@@ -14,9 +33,8 @@ that one source:
     fields(name)           [{key, default, desc}], for the WebUI Config tab
     as_yaml_comments(name) a "# ..." block, for the generated .last files
 
-Before this existed the same keys were documented in an inline help string inside
-each Cfg class *and* in a separate field table for the UI, and the two had already
-drifted apart.
+One source per config file keeps the prose, the UI field table and the generated
+file headers from drifting apart.
 
 ## Table format
 

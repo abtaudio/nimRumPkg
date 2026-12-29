@@ -38,9 +38,8 @@ that.
 ## Install
 
 ```bash
-sudo apt-get install libportaudio2 libopenblas-dev
-sudo pip3 install sounddevice wavio      # as root if run from systemd
-pip3 install nimrum-*.whl
+sudo apt-get install libportaudio2 libopenblas-dev python3-matplotlib
+sudo pip3 install --break-system-packages nimRum   # as root, since it runs from systemd
 ```
 
 Find the input device index, then start capture:

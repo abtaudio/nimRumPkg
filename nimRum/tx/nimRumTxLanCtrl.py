@@ -44,7 +44,7 @@ No per-speaker knowledge needed on the controller side.
 import socket
 
 LANCTRL_PORT = 53474
-_VOL_MAX = 127  # Must match VOL_MAX in nimRumTxCfg / LIB_PREZO_VOL_MAX in C
+_VOL_MAX = 127  # Must match VOL_MAX in nimRumTxCfg and the library's maximum volume
 LANCTRL_HEADER = "nimRumCtrl"
 
 

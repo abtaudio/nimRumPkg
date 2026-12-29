@@ -1,4 +1,24 @@
 #!/usr/bin/env python3
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Calibration routes — speaker measurement, EQ fitting, and deployment."""
 
 import json
@@ -7,11 +27,10 @@ import os
 import threading
 import time
 
-from flask import Blueprint, send_from_directory, jsonify, request
+from flask import Blueprint, jsonify, request, send_from_directory
 
 from nimRum.tx_webui.app import (
     STATIC_DIR,
-    _find_tx_config_path,
     _get_tx_status,
     _send_tx_command,
 )
@@ -20,8 +39,8 @@ logger = logging.getLogger(__name__)
 
 calibration_bp = Blueprint('calibration_bp', __name__)
 
-# Calibration imports are lazy-loaded to avoid pulling numpy (~130MB) at startup.
-# Only loaded when calibration features are actually used.
+# Calibration imports are lazy-loaded so the WebUI does not pay numpy's memory
+# and import time at startup; they load on first use of a calibration feature.
 _CalibrationEngine = None
 _EQBand = None
 _deploy_calibration_profile = None
@@ -31,7 +50,11 @@ def _ensure_calibration_imports() -> None:
     """Lazy-load calibration dependencies (numpy-heavy) on first use."""
     global _CalibrationEngine, _EQBand, _deploy_calibration_profile
     if _CalibrationEngine is None:
-        from nimRum.calibration import CalibrationEngine, EQBand, deploy_calibration_profile
+        from nimRum.calibration import (
+            CalibrationEngine,
+            EQBand,
+            deploy_calibration_profile,
+        )
         _CalibrationEngine = CalibrationEngine
         _EQBand = EQBand
         _deploy_calibration_profile = deploy_calibration_profile
@@ -195,8 +218,9 @@ def _calibration_worker(speaker_name: str, speaker_type: str = 'full-range',
             _cal_state["status"] = "Computing transfer function..."
 
         # Generate the reference chirp signal for transfer function computation
-        from nimRum.tonegen.nimRumToneGen import get_chirp, get_silence
         import numpy as np
+
+        from nimRum.tonegen.nimRumToneGen import get_chirp, get_silence
 
         silence = get_silence(0.5, 48000)
         chirp_ref = get_chirp(20.0, 20000.0, chirp_duration, 48000, 0.8)
@@ -232,7 +256,10 @@ def _calibration_worker(speaker_name: str, speaker_type: str = 'full-range',
         bands = engine.auto_fit_eq(tf, max_bands=10, speaker_type=speaker_type)
 
         # Compute corrected response for display
-        from nimRum.calibration.nimRumEQMath import apply_biquad_to_spectrum, biquad_coeffs
+        from nimRum.calibration.nimRumEQMath import (
+            apply_biquad_to_spectrum,
+            biquad_coeffs,
+        )
         corrected_db = tf.magnitude_db.copy()
         for band in bands:
             coeffs = biquad_coeffs(
@@ -446,7 +473,6 @@ def api_calibration_save():
 
     data = request.get_json(force=True)
     speaker = data.get("speaker", speaker)
-    enabled = data.get("enabled", True)
 
     if not speaker:
         return jsonify({"error": "No speaker specified"}), 400
@@ -838,7 +864,8 @@ def api_calibration_preview_import():
     """Preview imported EQ bands — compute and return frequency response curve."""
     _ensure_calibration_imports()
     import numpy as np
-    from nimRum.calibration.nimRumEQMath import biquad_coeffs, apply_biquad_to_spectrum
+
+    from nimRum.calibration.nimRumEQMath import apply_biquad_to_spectrum, biquad_coeffs
 
     data = request.get_json(force=True)
     bands = data.get("bands", [])
@@ -906,7 +933,7 @@ def api_calibration_deploy_import():
     for band in bands:
         band_type = band.get("type", "Peaking")
         if band_type.lower() == "raw":
-            lines.append(f"  - type: Raw")
+            lines.append("  - type: Raw")
             lines.append(f"    b0: {band.get('b0', 1.0)}")
             lines.append(f"    b1: {band.get('b1', 0.0)}")
             lines.append(f"    b2: {band.get('b2', 0.0)}")
@@ -922,6 +949,7 @@ def api_calibration_deploy_import():
 
     # Write to local file and deploy via SSH
     import tempfile
+
     from nimRum.common.nimRumSSH import run_on_device, scp_to_device
 
     with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False) as tmp:

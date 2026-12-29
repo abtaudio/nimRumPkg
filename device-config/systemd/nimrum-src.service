@@ -5,10 +5,9 @@ Wants=network-online.target
 
 # Restart policy: retry forever, never give up.
 #
-# StartLimitBurst/StartLimitIntervalSec belong in [Unit]. They were in [Service],
-# where systemd ignores them outright ("Unknown key ... in section [Service]") —
-# so the intended 5-per-60s was silently the 5-per-10s default, and exceeding it
-# puts the unit in `failed` permanently.
+# StartLimitBurst/StartLimitIntervalSec belong in [Unit]. In [Service] systemd
+# ignores them ("Unknown key ... in section [Service]") and applies its default
+# of 5 starts per 10 s, after which the unit stays `failed`.
 #
 # StartLimitIntervalSec=0 disables the limit. That is deliberate: the normal
 # reason a nimRum service cannot start is that the network is not ready yet

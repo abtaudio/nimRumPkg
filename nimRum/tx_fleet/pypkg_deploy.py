@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """nimRumSystemDeploy — Fleet software update and management.
 
 Handles deploying wheels to RX/SRC devices in parallel, TX self-update,
@@ -87,9 +106,9 @@ def update_tx_from_pypi(version: str = "") -> Dict:
             err = res.stderr.decode("utf-8", errors="replace").strip()
             return {"error": f"pip install failed: {err}"}
 
-        # A PyPI install leaves no wheel on disk, so the fleet update had
-        # nothing correct to push and silently deployed a stale wheel. Fetch
-        # the matching wheels into wheels/ so get_tx_wheel_path() finds them.
+        # A PyPI install leaves no wheel on disk, so without this the fleet
+        # update would have nothing correct to push. Fetch the matching
+        # wheels into wheels/ so get_tx_wheel_path() finds them.
         wheel_result = _fetch_wheels_to_cache(version)
 
         # Schedule restart (give time for HTTP response to be sent)
@@ -111,10 +130,10 @@ def _fetch_wheels_to_cache(version: str = "") -> Dict:
 
     The fleet update pushes a wheel to each device, so TX must keep the actual
     wheel files, not just the installed package. A bare `pip install` from PyPI
-    does not leave one behind, which is why a PyPI-based TX update used to leave
-    the fleet update with no correct wheel to push.
+    does not leave one behind, so a PyPI-based TX update must fetch them, or the
+    fleet update has no correct wheel to push.
 
-    The fleet is mixed-architecture (aarch64 and armv7l), so both wheels for the
+    Devices may be mixed-architecture (aarch64 and armv7l), so both wheels for the
     release are fetched. `pip download` on TX would only get TX's own arch and
     silently leave the 32-bit devices with no wheel; instead we read the PyPI
     release metadata and download every published .whl for the exact version.
@@ -190,7 +209,7 @@ def _fetch_wheels_to_cache(version: str = "") -> Dict:
             try:
                 os.remove(old)
             except OSError:
-                pass  # best effort; a leftover cannot mis-deploy now that the
+                pass  # best effort; a leftover cannot mis-deploy because the
                       # fleet deploy is version-scoped
 
     return {"wheels": sorted(saved)}
@@ -230,13 +249,14 @@ def _restart_tx() -> None:
     """Restart every enabled non-oneshot nimrum-* unit on the TX box, locally.
 
     Not just nimrum-tx/webui: the TX box may also run nimrum-src (the co-located
-    AudioSource). A hardcoded pair left that service running its old image after a
-    TX self-update or a "Restart TX" click, so it kept reporting a stale version in
-    its discovery ping. This runs the same role-agnostic loop the remote deploy path
-    uses (RESTART_NIMRUM_UNITS_CMD), but locally via bash rather than over SSH, since
-    it is executing on the TX box itself.
+    AudioSource). Restarting a hardcoded pair would leave that service running its old
+    image after a TX self-update or a "Restart TX" click, so it would keep reporting
+    a stale version in its discovery ping. This runs the same role-agnostic loop the
+    remote deploy path uses (RESTART_NIMRUM_UNITS_CMD), but locally via bash rather
+    than over SSH, since it is executing on the TX box itself.
     """
     import subprocess
+
     from nimRum.common.nimRumFleetDeploy import RESTART_NIMRUM_UNITS_CMD
     subprocess.run(
         ["bash", "-c", RESTART_NIMRUM_UNITS_CMD],
@@ -353,9 +373,9 @@ def _deploy_single_device(hostname: str, wheel_path: str) -> Dict:
 
     # Deploy exactly the version in wheel_path (the TX version, per the UI's
     # "same as TX"), just for both architectures. Globbing all `nimrum*.whl`
-    # let a stale OLDER version in the dir win, because select_wheel_for_arch
-    # takes the first arch match and 2.8.5 sorts before 2.8.7 — that shipped
-    # 2.8.5 to the fleet on a 2.8.7 TX. Scope the glob to this version only.
+    # would let a stale OLDER version in the dir win, because select_wheel_for_arch
+    # takes the first arch match and older versions sort first. Scope the glob to
+    # this version only.
     import glob
     wheel_dir = os.path.dirname(wheel_path)
     wheel_name = os.path.basename(wheel_path)

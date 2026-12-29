@@ -19,14 +19,19 @@
 # shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
 # AbtAudio AB without those libraries being subject to the GPL-3.0.
 
-import sys
-import signal
-import socket
 import hashlib
 import os
-from nimRum.common import nimRumCheckHW
+import signal
+import socket
+import sys
 
 import netifaces as ni
+
+from nimRum.common import nimRumCheckHW
+
+# Evaluated once, at import, so it names THIS file, not the caller's. Kept that
+# way to preserve the log prefixes; pass meName explicitly to get the caller's name.
+_DEFAULT_ME_NAME = os.path.basename(__file__)
 
 
 def _device_id_from_hostname(hostname: str) -> int:
@@ -36,7 +41,7 @@ def _device_id_from_hostname(hostname: str) -> int:
 
 
 class nimRumPyCommon:
-    def __init__(self, meName=os.path.basename(__file__)):
+    def __init__(self, meName=_DEFAULT_ME_NAME):
 
         self.meStr = "**" + meName + "**: "
 
@@ -45,12 +50,12 @@ class nimRumPyCommon:
 
         try:
             self.myName = socket.gethostname()
-        except:
+        except OSError:
             self.myName = "Unknown1"
 
         self.myId = _device_id_from_hostname(self.myName)
 
-        t = nimRumCheckHW.nimRumCheckHW()
+        nimRumCheckHW.nimRumCheckHW()
 
     def lclPrint(self, pStr):
         print(self.meStr + pStr)
@@ -73,17 +78,15 @@ class nimRumPyCommon:
         here: systemd already owns restart policy, it does so with backoff and
         logging, and a wait inside the process just hides the condition from
         `systemctl status` while pinning a slot that cannot serve audio anyway.
-        The unit must therefore carry an unlimited start limit — see
-        device-config/nimrum-rx.service.
+        The unit must therefore carry an unlimited start limit, see
+        device-config/systemd/nimrum-rx.service.
 
-        Background. This used to catch every exception, print "'nic' must be one
-        of the following", and call `quit()`. Two consequences, both bad:
-          * The message blamed the config, which was typically correct and
-            unchanged. The interface existed; it had no DHCP lease yet, because
-            `network-online.target` is satisfied before an interface is configured.
-          * `quit()` exits 0, so systemd logged status=0/SUCCESS and
-            `Restart=on-failure` never fired. A receiver that lost this race
-            stayed inactive until started by hand.
+        It raises instead of calling `quit()`: `quit()` exits 0, so systemd
+        would log status=0/SUCCESS and `Restart=on-failure` would never fire.
+        A missing interface and an interface without an address are reported
+        differently, because `network-online.target` can be satisfied before
+        an interface has its DHCP lease. The second case is normal at cold
+        boot and is not a config error.
 
         Args:
             nicName: Interface name, or "lo" for local-clock operation.

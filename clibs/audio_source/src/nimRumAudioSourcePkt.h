@@ -1,5 +1,22 @@
 /******************************************************************************
- *  COPYRIGHT (c) 2021-2026, AbtAudio AB, All rights reserved.
+ * Copyright (C) 2021-2026 AbtAudio AB
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * As a special exception, you may link this program with the nimRumLib
+ * shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+ * AbtAudio AB without those libraries being subject to the GPL-3.0.
  ******************************************************************************/
 
 // Shared packet definition for nimRumAudioSource → nimRumTx protocol
@@ -10,23 +27,14 @@
 
 // Wire compatibility gate for the AudioSource protocol.
 //
-// PINNED, and deliberately NOT derived from the nimRumPkg version. It was
-// `NIM_RUM_PKG_VERSION_MAJOR` until 2026-09-15, which was wrong in a way that hid
-// itself for three weeks: the value only stayed at 1 through the whole 1.x -> 2.7.0
-// history because clibs/build.sh skipped `cmake` configure whenever the build
-// directory already existed, so the -D never reached the compiler. A clean clone —
-// which is what any recipient of the public package does — would have compiled 2 and
-// been dropped by every TX in existence, ping included, with no log line.
-//
-// A wire format should be versioned by the wire format. Bump this ONLY when the
-// packet layout or semantics change incompatibly, and then expect to handle both
-// values for a while. Every device deployed to date speaks 1.
+// PINNED, and deliberately not derived from any package version: a wire format is
+// versioned by the wire format. Bump ONLY on an incompatible change to the packet
+// layout or semantics, and then expect to accept both values for a while.
 #define NIM_RUM_AUDIO_SOURCE_PKT_VERSION     1
 
 // Package version, reported in the SRC ping for display only — it gates nothing.
-// The fallback is 0 on purpose: a build that forgets to define these should read as
-// "unknown" (0.x.y) rather than as a plausible wrong version, which is exactly the
-// trap the wire gate above fell into.
+// Fallback 0 on purpose: a build that does not define these should read as "unknown"
+// rather than as a plausible wrong version.
 #ifndef NIM_RUM_PKG_VERSION_MAJOR
 #define NIM_RUM_PKG_VERSION_MAJOR  0
 #endif
@@ -78,7 +86,7 @@ typedef struct __attribute__((packed)) {
 
 #define NIM_RUM_AUDIO_SOURCE_PKT_HEADER_SIZE sizeof(nim_rum_audio_source_pkt_header_t)
 
-// SRC Ping packet — broadcast every 30s (or unicast if TX IP known)
+// SRC Ping packet — broadcast every PING_INTERVAL_US (or unicast if TX IP known)
 // Carries identification, version, link stats, and streaming state.
 // TX uses this to register the SRC in seenDevices and replies with
 // a tx_to_src_reply packet.
@@ -93,23 +101,19 @@ typedef struct __attribute__((packed)) {
     char     sourceName[NIM_RUM_AUDIO_SOURCE_NAME_LEN];   // 32B
     char     hostName[NIM_RUM_AUDIO_SOURCE_HOST_NAME_LEN]; // 16B
     char     sshUser[NIM_RUM_AUDIO_SOURCE_SSH_USER_LEN];   // 16B
-    // nimRumPkg version of the source, reported so TX can show which build a source
-    // is running — useful mainly to someone writing their own source, who otherwise
-    // has no confirmation of what TX thinks it is talking to.
-    //
-    // The `version` byte above is NOT part of this: it is the pinned wire gate and has
-    // carried no package meaning since 2026-09-15. The major lives in what used to be
-    // reserved_ver, so the packet size is unchanged and a source built before this
-    // sends 0 there — which TX renders as "unknown" rather than as version 0.
+    // nimRumPkg version of the source, reported so TX can display which build a
+    // source is running. Display only — the `version` byte above is the wire gate and
+    // carries no package meaning. The major uses a byte a source without it leaves
+    // zero, so the packet size is unchanged and a source that does not report it
+    // sends 0.
     uint8_t  pkg_version_minor;
     uint8_t  pkg_version_patch;
     // Pre-fill depth, in packets, this source suggests for TX's input FIFO.
     // A source knows its own transport and TX does not: a local S/PDIF feeder
     // wants minimum latency, a Wi-Fi feeder wants headroom. 0 = no opinion, TX
-    // keeps its default — which is also what an older source sends, since this
-    // byte was reserved and zeroed. TX clamps the value and logs what it used.
+    // keeps its default, which is also what a source that does not set it sends.
     uint8_t  fifoTargetSuggestion;
-    uint8_t  pkg_version_major;   // was reserved_ver[1]; 0 = source did not report
+    uint8_t  pkg_version_major;   // 0 = source did not report it
     // Link stats
     int8_t   wifiSignalDbm;
     uint8_t  wifiLinkQuality;

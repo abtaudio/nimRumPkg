@@ -130,17 +130,8 @@
             })
             .catch(() => {});
 
-        /* Say so when this is NOT the published build.
-         *
-         * The whole point of the public build is that it is the default reading of a
-         * running system, so the interesting case - and the one that needs a label - is
-         * the internal one. Without it there is no way to tell from the UI which build
-         * a device is carrying, which matters both before publishing (did the flag
-         * actually take?) and afterwards (is this device running something we shipped?).
-         *
-         * fullDiagnostics comes from the C library via TX, so it reports what the
-         * compiled artefact does rather than what a config claims.
-         */
+        /* Label a library build with full diagnostics. fullDiagnostics comes from
+         * the C library via TX, so it reports what the binary does. */
         fetch("/api/status")
             .then(r => r.json())
             .then(data => {

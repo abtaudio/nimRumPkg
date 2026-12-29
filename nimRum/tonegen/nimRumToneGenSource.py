@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """
 nimRumToneGenSource — AudioSource wrapper for the tone generator.
 
@@ -14,10 +33,12 @@ from typing import Optional
 import numpy as np
 
 from nimRum.tonegen.nimRumToneGen import (
+    SPIKE_BANDLIMIT_HZ,
     get_chirp,
     get_silence,
     get_sinus,
     get_spike,
+    get_spike_bandlimited,
 )
 
 # Protocol constants (from nimRumAudioSourcePkt.h)
@@ -53,7 +74,8 @@ class ToneGenSource:
     nimRumAudioSource packet format.
 
     Args:
-        mode: Signal mode — 'sinus', 'chirp', 'chirp_loop', 'spikes', or 'buffer'.
+        mode: Signal mode — 'sinus', 'chirp', 'chirp_loop', 'spikes',
+            'spikes_bandlimited', or 'buffer'.
         freq: Frequency for sinus mode in Hz.
         duration_s: Duration for chirp mode in seconds.
         volume: Volume fraction (0.0 to 1.0).
@@ -168,6 +190,15 @@ class ToneGenSource:
                 volume=self._volume,
             )
             return np.concatenate([silence, spike, silence])
+        elif self._mode == "spikes_bandlimited":
+            silence = get_silence(0.5, self._sample_rate)
+            spike = get_spike_bandlimited(
+                freq=self._freq,
+                sample_rate=self._sample_rate,
+                volume=self._volume,
+                cutoff_hz=SPIKE_BANDLIMIT_HZ,
+            )
+            return np.concatenate([silence, spike, silence])
         else:
             raise ValueError(f"Unknown mode: {self._mode}")
 
@@ -175,7 +206,8 @@ class ToneGenSource:
         """Main send loop — paces packets using absolute clock."""
         interval_s = float(_FRAMES_PER_PKT) / float(self._sample_rate)
         buf_len = len(self._audio_buf)
-        is_one_shot = (self._mode in ("chirp", "spikes", "buffer")) and not self._loop
+        is_one_shot = (self._mode in ("chirp", "spikes", "spikes_bandlimited",
+                              "buffer")) and not self._loop
 
         # Send START flag on first packet
         first_packet = True

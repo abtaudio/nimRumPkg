@@ -1,20 +1,36 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Tests for the unified, role-agnostic service restart and TX-inclusive fleet deploy.
 
-Two blind spots this covers, both traced from a co-located nimrum-src on the TX box
-reporting a stale version after a TX self-update:
+Both properties keep a co-located nimrum-src on the TX box from running a stale
+version after a TX self-update:
 
 1. TX's own restart path (_restart_tx, reached by the "Restart TX" button, config
-   save-and-restart, and both self-update paths) restarted only nimrum-tx/webui,
-   leaving a co-located nimrum-src on its old image. It now runs the same
-   role-agnostic loop the remote deploy path uses.
-2. deploy_fleet always excluded the local TX host, so a fleet update never covered
-   the TX box through the verified path. include_tx=True keeps it in.
+   save-and-restart, and both self-update paths) runs the same role-agnostic loop
+   the remote deploy path uses, rather than restarting only nimrum-tx/webui.
+2. deploy_fleet excludes the local TX host by default; include_tx=True keeps it in,
+   so a fleet update can cover the TX box through the verified path.
 """
 
 import os
 import sys
-
-import pytest
 
 PKG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PKG_ROOT)
@@ -93,8 +109,8 @@ class TestRestartIsRoleAgnostic:
 
 class TestRestartTxRunsSharedLoopLocally:
     def test_restart_tx_runs_the_shared_command_via_bash(self, monkeypatch):
-        """_restart_tx must run the role-agnostic loop locally, not the old
-        hardcoded nimrum-tx/nimrum-webui pair that stranded a co-located src."""
+        """_restart_tx must run the role-agnostic loop locally, not a fixed
+        nimrum-tx/nimrum-webui pair that would leave a co-located src behind."""
         calls = []
 
         def _fake_run(argv, **kwargs):
@@ -114,7 +130,7 @@ class TestRestartTxRunsSharedLoopLocally:
         assert argv[0] == "bash"
         assert argv[1] == "-c"
         assert argv[2] == fd.RESTART_NIMRUM_UNITS_CMD
-        # The bug being prevented: a fixed service list.
+        # Must not be a fixed service list.
         assert "nimrum-tx nimrum-webui" not in " ".join(argv)
 
 

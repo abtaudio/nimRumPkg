@@ -1,19 +1,38 @@
 #!/usr/bin/env python3
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Volume resolution tests for the TX config layer.
 
-Two bugs these pin down, both of which made EQ level calibration wrong:
+Two invariants these pin down, both of which EQ level calibration depends on:
 
-1. getVolume added the layout level twice — once via getLevelForLayout and
-   again via the cliVolStereoAdj/cliVolMultiAdj snapshots, which are read from
-   the same layouts.*.level field.
-2. The acoustic measurement played through volCal and the layout level, so a
-   re-run measured the previous run's own correction and cancelled it.
+1. getVolume applies the layout level once, via getLevelForLayout. The
+   cliVolStereoAdj/cliVolMultiAdj snapshots are read from the same
+   layouts.*.level field and must not be added on top.
+2. The acoustic measurement plays without volCal and the layout level;
+   otherwise a re-run would measure the previous run's own correction and
+   cancel it.
 """
 
 import sys
 import types
-
-import pytest
 
 # nimRumTxCfg pulls in lirc and GPIO via nimRumTxRemote / nimRumRotaryEnc, which
 # are not present on a dev machine. Only module-level constants and the pure
@@ -179,4 +198,4 @@ class TestStepSize:
         from nimRum.calibration.nimRumCalibrationDeploy import (
             VOL_DB_PER_STEP as deploy_step,
         )
-        assert VOL_DB_PER_STEP == deploy_step
+        assert deploy_step == VOL_DB_PER_STEP

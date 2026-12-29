@@ -1,4 +1,24 @@
 #!/usr/bin/env bash
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 # build.sh — Build nimRumAudioSource .so + assemble wheels
 #
 # Usage:
@@ -10,8 +30,7 @@
 # Prerequisites:
 #   - Docker images: nimrumpkg-arm64, nimrumpkg-armv7
 #     (run clibs/docker/rebuildDocker.sh)
-#   - TX/RX .so files in nimRum/aarch64/ and nimRum/armv7l/
-#     (from nimRumLib/deploy_to_pkg.sh)
+#   - the prebuilt TX/RX .so files in clibs/nimRumLib/aarch64/ and armv7l/
 
 set -uo pipefail
 
@@ -42,7 +61,7 @@ done
 for ARCH in aarch64 armv7l; do
     if [ ! -f "clibs/nimRumLib/${ARCH}/libNimRumTx_ct.so" ]; then
         fail "Missing clibs/nimRumLib/${ARCH}/libNimRumTx_ct.so"
-        echo "  Run: cd ../nimRumLib && ./deploy_to_pkg.sh"
+        echo "  The prebuilt nimRumLib libraries belong in clibs/nimRumLib/<arch>/."
         exit 1
     fi
 done
@@ -70,13 +89,12 @@ for ARCH in aarch64 armv7l; do
     #
     # PyPI will not accept every tag that builds. Its allowlist
     # (warehouse/forklift/legacy.py) contains linux_armv6l and linux_armv7l as explicit
-    # concessions, but NOT linux_aarch64 — a linux_aarch64 wheel is rejected on upload,
-    # which is how 2.8.2 was nearly published as 32-bit only. For aarch64 the accepted
-    # form is a PEP 600 manylinux tag, so emit one.
+    # concessions, but NOT linux_aarch64, so a linux_aarch64 wheel is rejected on upload.
+    # For aarch64 the accepted form is a PEP 600 manylinux tag, so emit one.
     #
     # The glibc version is READ OFF THE BINARIES rather than hardcoded, so the tag states
     # what the artefacts actually require and follows the build image if it is upgraded.
-    # Note the honest caveat: manylinux also expects no external library dependencies
+    # Caveat: manylinux also expects no external library dependencies
     # beyond its allowed list, and these link libasound, which is not on it. The glibc
     # claim is exact; full manylinux policy compliance is not claimed, and the README
     # already lists libasound2-dev as a prerequisite.

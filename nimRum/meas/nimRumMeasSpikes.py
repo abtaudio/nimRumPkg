@@ -19,13 +19,15 @@
 # shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
 # AbtAudio AB without those libraries being subject to the GPL-3.0.
 
-import numpy as np
-import matplotlib.pyplot as plt
-import wavio
-import time
+import collections
+import os
 import statistics
+import time
 from pathlib import Path
-import os 
+
+import matplotlib.pyplot as plt
+import numpy as np
+import wavio
 
 # Largest step in synchDiffTime_us, between one accepted sample and the next,
 # that can still be one continuous measurement of the same speaker pair.
@@ -33,10 +35,34 @@ import os
 # A step larger than this means the two channels latched onto different spike
 # events, so the sample is not a measurement of anything. The clean and
 # mispaired populations are separated by orders of magnitude, so the exact
-# threshold is not critical — anywhere from a couple of hundred microseconds to
-# several milliseconds separates them equally well. Left out of the running
-# mean, a mispaired sample drags it far off the true value.
+# threshold is not critical: anything from a couple of hundred microseconds to
+# several milliseconds separates them. A mispaired sample left in the running
+# mean drags it far off the true value.
 MISPAIR_STEP_LIMIT_US = 200
+
+# Companion to the step limit above. The step test compares against the PREVIOUS
+# sample, suspect or not, so it flags the jump INTO a mispair and then accepts
+# the plateau after it: once the series sits far from the truth, consecutive
+# samples differ by a few us and pass. This is the same judgement - the
+# measurement itself, not pairDist_us - only integrated: how far is the level
+# from where the series has been sitting.
+#
+# A mispair is orders of magnitude out against tens of us of real wander, so the
+# threshold is not critical. A genuine excursion larger than this is also
+# marked, which is acceptable: nothing is discarded irreversibly, the raw value
+# stays in the log carrying its reason, exactly as for the step test.
+MISPAIR_LEVEL_LIMIT_US = 2000
+
+# Window used to establish where the series is sitting. Long enough to be
+# unaffected by a single outlier, short enough to follow real slow wander.
+#
+# The reference is built from EVERY sample, accepted or not. Taking it from the
+# accepted series instead is self-perpetuating: a burst of bad samples accepted
+# before the window fills locks the reference onto the wrong level, after which
+# the gate rejects correct samples indefinitely. A raw reference cannot latch;
+# if the measurement genuinely relevels, the reference follows within half a
+# window.
+MISPAIR_LEVEL_WINDOW = 60
 
 class NIMRUM_MEAS_SPIKES():
     """Spike-pair timing measurement between two ADC channels.
@@ -69,72 +95,77 @@ class NIMRUM_MEAS_SPIKES():
     So: take synchDiffTime_us, decide your own window, and compute mean,
     median and spread yourself.
 
-    Some derived columns were removed because none of them was a level and their
-    names did not say so — one had already produced a wrong "no systematic
-    offset" conclusion:
-
-    * DistanceToMean was just synchDiffTime_us - Mean.
-    * Diff R/L was each channel's spike position against the expected interval.
-    * (R-L=) was the FIRST DIFFERENCE of synchDiffTime_us, since both channels
-      subtract the same expected_interval. Averaged over a run it goes to ~0
-      whatever the offset is. It WAS the per-sample validity indicator, applied
-      by the analysis tools at a 200 us threshold — so rather than being lost it
-      moved into this file as MISPAIR_STEP_LIMIT_US, which is what marks such a
-      sample SUSPECT and keeps it out of the mean, the plot and the .npy.
+    No first-difference column is printed. The per-channel interval deviations
+    both subtract the same expected interval, so their difference R-L is the
+    first difference of synchDiffTime_us: averaged over a run it goes to ~0
+    whatever the offset is, and it is easily misread as a level. It is used
+    internally as the per-sample validity test (MISPAIR_STEP_LIMIT_US), which
+    marks a sample SUSPECT and keeps it out of the mean, the plot and the .npy.
 
     A SUSPECT line carries its reason and is excluded from the series. Skip those
     lines when parsing; the accepted lines need no further gating.
     """
 
 
-    def __init__(self, capRate=48000, maxTime_sec=200, maxDiff_us=None, maxInt=1,
-                 resultFolder=None, trigPeakFrac=0.25, trigDecay=0.98,
-                 quietWarn_sec=60.0, verbose=False):
-        # verbose=True restores the per-candidate rejection prints. They were
-        # unconditional while the detector was being developed, and at fractions
+    def __init__(self, capRate=48000, maxTime_sec=200, maxDiff_us=250 * 1000,
+                 maxInt=1, resultFolder=None, trigPeakFrac=0.25, trigDecay=0.98,
+                 quietWarn_sec=60.0, verbose=False, strictSquare=True):
+        # maxDiff_us = 250 ms is the pairing gate. Spikes are emitted once per
+        # second and a working system is synchronised to microseconds, so two
+        # spikes found in the same capture buffer more than a quarter of a
+        # second apart cannot be the same event. It is a necessary condition,
+        # not a sufficient one - a mispair can still read a small distance,
+        # which is why MISPAIR_STEP_LIMIT_US stays alongside it - but with a
+        # 1 s spike period there is no legitimate sample it can reject.
+        #
+        # Do not derive this bound from median(diff(rXArr)): rXArr holds a
+        # position WITHIN the capture buffer, so its consecutive differences are
+        # near zero rather than the ~1 s spike interval, and the bound would
+        # come out tiny.
+        #
+        # strictSquare=True is the strict "middle of square" validation: EVERY
+        # sample in the window must have the expected sign. Relaxing it to
+        # all-but-one admits exactly the transitions where argmax(gradient) is
+        # ambiguous between two adjacent samples - and then the walk-back lands
+        # one sample out, putting a whole-sample (20.8 us at 48 kHz) error into
+        # the reported crossing. Set False for the relaxed behaviour, to A/B
+        # the same audio both ways.
+        # verbose=True enables the per-candidate rejection prints. At fractions
         # of a line per second they can come to a quarter of a multi-day log,
         # one message repeated. Every one of them is already counted in
         # rejectCounts and summarised at each store, so nothing is lost by
         # default; turn this on when changing the detector itself.
         #
         # Volume is not only a readability problem. A measurement host can be a
-        # very small board, and a print storm starving the capture loop is a
-        # fault this project has already paid for once.
+        # very small board, and a print storm can starve the capture loop.
         self.verbose = verbose
         self.capRate = capRate
 
-        # Pair-distance bound. None = derive it from the observed spike interval
-        # (half of it), which is the only principled bound: beyond half an
-        # interval you cannot tell which spike is which, and below it you are
-        # truncating real measurements.
-        #
-        # It used to default to a fixed 250 ms and to drop the sample silently.
-        # That is a bias, not a filter: a receiver can sit far enough out that a
-        # fixed bound is close enough to the signal to shape the distribution,
-        # and nothing counted what it removed. Now the sample is kept, the
-        # distance is printed, and the drops are counted. Mispairing is decided
-        # by MISPAIR_STEP_LIMIT_US instead, whose clean and mispaired populations
-        # are separated by orders of magnitude.
+        # Pair-distance bound in us, or None for no limit. Samples beyond it are
+        # not silently dropped: the distance is printed and the drop counted
+        # (rejectCounts["pairFar"]), because an uncounted fixed bound close to
+        # the signal would shape the distribution without anyone noticing.
+        # Mispairing is decided by MISPAIR_STEP_LIMIT_US instead, whose clean
+        # and mispaired populations are separated by orders of magnitude.
         self.maxDiff_us = maxDiff_us
+        self.strictSquare = strictSquare
 
         # Trigger level, relative to the peak envelope this channel has recently
         # been showing rather than to full scale.
         #
-        # Two wrong designs preceded this one:
+        # Two simpler designs do not work:
         #
-        # 1. maxInt/500, a fixed fraction of full scale. Since the spike shares
-        #    the volume-controlled output path with the music, turning the volume
-        #    down puts the spike under the bar and every buffer becomes "just
-        #    noise" - which is how a long run can quietly stop measuring while the
-        #    service still looks healthy. (It was also *inert* whenever the caller
-        #    left maxInt at 1 while feeding int32 counts, which is why the same
-        #    code could appear to work for months.)
+        # 1. A fixed fraction of full scale (e.g. maxInt/500). The spike shares
+        #    the volume-controlled output path with the music, so turning the
+        #    volume down puts the spike under the bar and every buffer becomes
+        #    "just noise" - a long run can quietly stop measuring while the
+        #    service still looks healthy.
         #
         # 2. peak > median(|x|) * factor, i.e. SNR against the buffer's own
-        #    "noise floor". On this bench the channel carries MUSIC as well as
-        #    the spike, so the median is program material, the spike sits only a
-        #    few times above it, and a x10 factor rejects every buffer. The
-        #    median is not a noise floor whenever anything else is playing.
+        #    "noise floor". When the channel carries MUSIC as well as the
+        #    spike, the median is program material, the spike sits only a few
+        #    times above it, and a x10 factor rejects every buffer. The median
+        #    is not a noise floor whenever anything else is playing.
         #
         # What works is neither absolute nor content-relative but *history*
         # relative: reject a buffer only if its peak is far below the peak
@@ -143,7 +174,7 @@ class NIMRUM_MEAS_SPIKES():
         # disconnected channel drops well under it and is still rejected. Being
         # permissive here is safe because level is not what identifies a spike -
         # the bipolar "middle of square" shape check below, the pair distance and
-        # the downstream |R-L| gate all still apply.
+        # the mispair gates all still apply.
         self.trigPeakFrac = trigPeakFrac
         self.trigDecay = trigDecay
         self.refPeak = {}
@@ -156,6 +187,10 @@ class NIMRUM_MEAS_SPIKES():
 
         self.synchDiff_X = np.array([])
         self.synchDiff_Y = np.array([])
+        # Raw level history for the mispair LEVEL gate. Every sample enters
+        # it, accepted or not, so the gate cannot latch - see
+        # MISPAIR_LEVEL_WINDOW.
+        self.levelHist = collections.deque(maxlen=MISPAIR_LEVEL_WINDOW)
         self.rXArr = np.array([])
         self.lXArr = np.array([])
 
@@ -166,7 +201,7 @@ class NIMRUM_MEAS_SPIKES():
 
         self.plotTitle = "Synch Diff - Px VS Py"
         plotFileName = self.plotTitle.replace(" ", "_") + ".pdf"
-        if resultFolder == None:
+        if resultFolder is None:
             resultFolder = str(Path.home())
         self.plotFileName = os.path.join(resultFolder, plotFileName)
         self.plotLabel = "Px VS Py"
@@ -211,7 +246,7 @@ class NIMRUM_MEAS_SPIKES():
         """Print a warning while no samples are being accepted.
 
         Silence here is indistinguishable from a healthy idle system unless it
-        says so, and that is exactly how hours of a run have been lost before.
+        says so, and a long run could otherwise be lost unnoticed.
         """
         quiet_sec = time.time() - self.lastAcceptTime
         if quiet_sec < self.quietWarn_sec:
@@ -230,7 +265,7 @@ class NIMRUM_MEAS_SPIKES():
     def _reportRejections(self):
         """One line per store with what was rejected, as interval and total.
 
-        This is where the per-candidate prints went. Rejections are normal and
+        This replaces per-candidate prints. Rejections are normal and
         expected - the detector sees every capture buffer, most of which hold no
         spike - so what matters is the rate and whether it is changing, not each
         event. `int` is the count since the previous report.
@@ -254,7 +289,7 @@ class NIMRUM_MEAS_SPIKES():
     def storeResult(self):
         if len(self.synchDiff_X) == 2:
             print("No result to store")
-            return 
+            return
 
         ax1 = plt.subplot(111)
         ax1.clear()
@@ -300,7 +335,7 @@ class NIMRUM_MEAS_SPIKES():
     def _limitdata(self):
         """
         Just keep latest latest self.maxTime_sec seconds
-        In case not spikes detected for a long time, or at least 20 data points 
+        In case not spikes detected for a long time, or at least 20 data points
         """
         while (self.currentTime_sec > self.maxTime_sec) and (len(self.synchDiff_X) > 20):
             self.currentTime_sec -= self.synchDiff_X[0]
@@ -315,21 +350,16 @@ class NIMRUM_MEAS_SPIKES():
     def _pairDistLimitSamples(self):
         """Largest allowed pair distance in samples, or None for no limit.
 
-        Returns None unless the caller set maxDiff_us explicitly, i.e. **no pair
-        is rejected on distance by default**. That is deliberate, and it is the
-        second attempt at this bound:
+        Defaults to 250 ms (see __init__).
 
-        * The original was a fixed 250 ms that discarded silently, which
-          truncated the distribution — an arecord cross-check found a large
-          offset for most of a capture, invisible to the script.
-        * The replacement derived a bound from "half the observed spike interval"
-          via median(diff(rXArr)). **That was wrong**: rXArr holds
-          `(idx + frac) * time_per_sample`, a position *within the capture
-          buffer*, not a point on an absolute timeline. Its consecutive
-          differences are a small near-zero quantity, not the ~1 s spike
-          interval, so the bound came out tiny and rejected roughly half of all
-          pairs. Same class of bias as the bug it replaced, from a misreading of
-          what rXArr contains.
+        Do not derive this bound from "half the observed spike interval" via
+        median(diff(rXArr)): rXArr holds `(idx + frac) * time_per_sample`, a
+        position *within the capture buffer*, not a point on an absolute
+        timeline. Its consecutive differences are a small near-zero quantity,
+        not the ~1 s spike interval, so such a bound comes out tiny and rejects
+        about half of all pairs. A silent fixed bound is equally wrong in the
+        other direction: it truncates the distribution without saying so,
+        which is why drops here are printed and counted.
 
         Both indices necessarily come from the same capture buffer, so "is this
         one spike event" cannot be decided from their distance. It is decided from
@@ -380,6 +410,11 @@ class NIMRUM_MEAS_SPIKES():
 
         synchDiff_us = rX_us - lX_us
 
+        # Raw level history for the LEVEL gate below. Appended for EVERY sample,
+        # accepted or not, so the reference tracks the measurement rather than
+        # the accepted subset and the gate cannot latch.
+        self.levelHist.append(synchDiff_us)
+
         suspect = False
         suspectReason = ""
 
@@ -395,21 +430,20 @@ class NIMRUM_MEAS_SPIKES():
             # different spike events, so this sample's synchDiff is meaningless.
             # It is REPORTED, not rejected.
             #
-            # Rejecting here (which this code used to do) is wrong twice over. It
-            # throws the sample away irreversibly at capture time, when the same
-            # judgement can be made from the step in the measurement - and it
-            # self-perpetuates, because a rejected sample is not appended to
-            # rXArr, so the next interval spans two capture buffers and re-trips
-            # the gate. The effect was roughly half of all samples discarded, and
-            # once tripped it stayed tripped until the process was restarted,
-            # while still printing plausible-looking numbers.
+            # Rejecting here would be wrong twice over. It throws the sample
+            # away irreversibly at capture time, when the same judgement can be
+            # made from the step in the measurement - and it self-perpetuates,
+            # because a rejected sample is not appended to rXArr, so the next
+            # interval spans two capture buffers and re-trips the gate. Once
+            # tripped it would stay tripped until the process restarted, while
+            # still printing plausible-looking numbers.
             #
-            # So the sample is still kept in rXArr/lXArr and still printed. What
-            # changed is only that it no longer reaches the mean, the plot and the
-            # .npy: `suspect` already did that, and this gate now sets it. Nothing
-            # is discarded irreversibly - the raw value stays in the log, marked.
+            # So the sample is still kept in rXArr/lXArr and still printed; it
+            # only stays out of the mean, the plot and the .npy, via `suspect`.
+            # Nothing is discarded irreversibly - the raw value stays in the
+            # log, marked.
             #
-            # rD - lD is the step in synchDiffTime_us since the previous accepted
+            # rD - lD is the step in synchDiffTime_us since the previous
             # sample: expected_interval cancels, leaving
             # (rX - lX) - (rX_prev - lX_prev). That is why it is the right
             # discriminator and pairDist_us is not - both spike indices come from
@@ -417,9 +451,9 @@ class NIMRUM_MEAS_SPIKES():
             # still belong to the wrong event, reading a small pairDist_us while
             # being the wrong event.
             #
-            # The two tests this replaced compared each channel's deviation
-            # against expected_interval separately, so they only fired when ONE
-            # channel jumped, and missed events that moved both channels.
+            # Testing each channel's deviation against expected_interval
+            # separately would only fire when ONE channel jumped, and would miss
+            # events that moved both channels.
             step_us = abs(rD - lD)
             if step_us > MISPAIR_STEP_LIMIT_US:
                 self.rejectCounts["mispair"] += 1
@@ -428,6 +462,24 @@ class NIMRUM_MEAS_SPIKES():
                           "- suspect sample".format(step_us, MISPAIR_STEP_LIMIT_US))
                 suspect = True
                 suspectReason = "mispair, stepped {:.0f} us".format(step_us)
+
+            # LEVEL test, the companion to the step test above. The step test
+            # compares against the previous sample whether or not it was
+            # suspect, so it cannot see a mispair that PERSISTS - see the comment
+            # at MISPAIR_LEVEL_LIMIT_US. Checking the level against where the
+            # accepted series has been sitting closes that.
+            if not suspect and len(self.levelHist) >= MISPAIR_LEVEL_WINDOW:
+                levelRef = float(np.median(self.levelHist))
+                level_us = abs(synchDiff_us - levelRef)
+                if level_us > MISPAIR_LEVEL_LIMIT_US:
+                    self.rejectCounts["mispair"] += 1
+                    if self.verbose:
+                        print("Mispair: level {:.0f} us from the series "
+                              "(limit {}) - suspect sample".format(
+                                  level_us, MISPAIR_LEVEL_LIMIT_US))
+                    suspect = True
+                    suspectReason = "mispair, level {:.0f} us off".format(
+                        level_us)
 
             meanY = statistics.mean(self.synchDiff_Y) if len(self.synchDiff_Y) else 0.0
         else:
@@ -443,9 +495,9 @@ class NIMRUM_MEAS_SPIKES():
             self.storeGap = False
 
         # rXArr/lXArr get the sample even when it is suspect, deliberately.
-        # Withholding it here is what made the earlier gate self-perpetuating: a
-        # missing entry makes the NEXT interval span two capture buffers, which
-        # re-trips the test, and once tripped it stayed tripped until the process
+        # Withholding it would make the gate self-perpetuating: a missing entry
+        # makes the NEXT interval span two capture buffers, which re-trips the
+        # test, and once tripped it would stay tripped until the process
         # restarted. Interval continuity must not depend on whether a sample was
         # usable.
         self.rXArr = np.append(self.rXArr, rX_us)
@@ -528,6 +580,16 @@ class NIMRUM_MEAS_SPIKES():
         # Validate: must be a clean bipolar transition
         # (negative samples before, positive samples after)
         w = min(10, idx, len(channel) - idx - 2)
+        if self.strictSquare and w < 10:
+            # A full 10-sample window is required on both sides, so a spike too
+            # near a buffer edge is rejected rather than judged on a short
+            # window. At w=3 the relaxed test only asks for 2 of 3 samples to
+            # have the right sign, which is no test at all.
+            self.rejectCounts["noSpike"] += 1
+            if self.verbose:
+                print("Spike too close to buffer edge for a strict window "
+                      "(w={})".format(w))
+            return None
         if w < 3:
             self.rejectCounts["noSpike"] += 1
             if self.verbose:
@@ -537,11 +599,12 @@ class NIMRUM_MEAS_SPIKES():
         num_high = int(np.sum(channel[idx + 1:idx + w + 1] >= 0))
         num_low = int(np.sum(channel[idx - w:idx] < 0))
 
-        if num_high < w - 1 or num_low < w - 1:
+        needed = w if self.strictSquare else (w - 1)
+        if num_high < needed or num_low < needed:
             self.rejectCounts["noSpike"] += 1
             if self.verbose:
-                print("Failed 'middle of square' check. L/H: {}/{} of {}".format(
-                    num_low, num_high, w))
+                print("Failed 'middle of square' check. L/H: {}/{} need {} of "
+                      "{}".format(num_low, num_high, needed, w))
             return None
 
         return idx

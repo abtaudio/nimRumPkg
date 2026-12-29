@@ -12,13 +12,17 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
 
 """Tests for RX config validation and numeric coercion.
 
-Pins the fix for the crash-loop bug where the WebUI saved a numeric field with
-a unit suffix (staticDelay_us: 710us). YAML parses that as the string "710us",
-which is then passed straight into a ctypes call that raises
-TypeError: 'str' object cannot be interpreted as an integer — restart-looping
+Guards against a crash loop: a numeric field saved with a unit suffix
+(staticDelay_us: 710us) is parsed by YAML as the string "710us", which would be
+passed straight into a ctypes call that raises
+TypeError: 'str' object cannot be interpreted as an integer, restart-looping
 the RX. Both layers are pinned: the pre-push validator (reject at save time)
 and the loader accessors (degrade to a warning + default at runtime).
 """

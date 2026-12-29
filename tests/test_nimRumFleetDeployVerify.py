@@ -1,14 +1,32 @@
-"""Tests for the fleet-update fixes.
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
 
-Two silent failures let a UI 'Update' report success while the fleet stayed on
-an old build:
+"""Tests for fleet-update verification.
 
-1. deploy_single_device trusted an unconditional `echo DEPLOY_OK`, so a no-op
-   install (same version reinstalled, or a pip that changed nothing) reported
-   ok. It now reads the version actually importable on the device and requires
-   it to match the wheel.
-2. A PyPI-based TX update left no wheel on disk, so the later fleet update had
-   nothing correct to push. update_tx_from_pypi now caches every published
+Two silent failures would let a UI 'Update' report success while the fleet
+stayed on an old build:
+
+1. A no-op install (same version reinstalled, or a pip that changed nothing)
+   must not report ok. deploy_single_device reads the version actually
+   importable on the device and requires it to match the wheel.
+2. A PyPI-based TX update must leave wheels on disk, or the later fleet update
+   has nothing correct to push. update_tx_from_pypi caches every published
    wheel for the release via _fetch_wheels_to_cache.
 """
 
@@ -34,8 +52,8 @@ class _SSHRecorder:
     def __init__(self, arch: str = "aarch64", install_stdout: str = "",
                  reported_version: str = None):
         self.arch = arch
-        # Install no longer carries the version; it just needs to look like a
-        # successful pip run (or not). Default to a clean install line.
+        # The install step does not carry the version; it just needs to look
+        # like a successful pip run (or not). Default to a clean install line.
         self.install_stdout = install_stdout or "Successfully installed\n"
         # What `importlib.metadata.version` reports on the separate verify call.
         # None means the verify command produced nothing (import/pip failure).
@@ -86,8 +104,8 @@ class TestDeployVerifiesVersion:
         assert result.get("version") == "2.8.5"
 
     def test_noop_install_is_caught_as_mismatch(self, monkeypatch, wheels):
-        """The device still reports the old version — the exact bug that shipped:
-        a fleet update said ok while every RX stayed on the previous build."""
+        """The device still reports the old version, so the deploy must fail
+        rather than say ok while the RX stays on the previous build."""
         ssh = _SSHRecorder(arch="aarch64", reported_version="1.1.3")
         monkeypatch.setattr(fd, "_run_ssh", ssh)
         monkeypatch.setattr(fd, "_run_scp", _ok_scp)
@@ -203,7 +221,7 @@ class TestFetchWheelsToCache:
 class TestVersionScopedFleetDeploy:
     """The fleet update means "same version as TX". With both 2.8.5 and 2.8.7
     wheels in the cache dir, deploying the 2.8.7 wheel must never let the older
-    2.8.5 win (which is exactly what shipped 2.8.5 to a 2.8.7 TX)."""
+    2.8.5 win."""
 
     def test_only_the_selected_version_is_offered_to_the_device(
             self, monkeypatch, tmp_path):

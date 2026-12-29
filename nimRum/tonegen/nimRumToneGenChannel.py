@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """
 nimRumToneGenChannel — Stateful tone generator for TX virtual channel injection.
 
@@ -8,10 +27,12 @@ channel reader that fills TX dataOut bytearrays each interval.
 import numpy as np
 
 from nimRum.tonegen.nimRumToneGen import (
+    SPIKE_BANDLIMIT_HZ,
     get_chirp,
     get_silence,
     get_sinus,
     get_spike,
+    get_spike_bandlimited,
 )
 
 # TX internal sample range is 16-bit (±32767) stored in int32 containers.
@@ -27,7 +48,9 @@ class ToneGenChannel:
     indefinitely, wrapping around for continuous playback.
 
     Args:
-        mode: Signal type — 'sinus', 'spikes', 'chirp', or 'buffer'.
+        mode: Signal type — 'sinus', 'spikes', 'spikes_bandlimited',
+            'chirp', or 'buffer'. Prefer 'spikes_bandlimited' for timing
+            measurement; 'spikes' is kept so older results stay comparable.
         freq: Frequency in Hz (sinus: tone freq, spikes: pulse width).
         volume: Volume 0-127 (matches TX virtual channel config convention).
         sample_rate: Sample rate in Hz.
@@ -127,6 +150,17 @@ class ToneGenChannel:
             raw = np.concatenate([
                 get_silence(0.5, self._sample_rate),
                 get_spike(freq=500.0, sample_rate=self._sample_rate, volume=vol_frac),
+                get_silence(0.5, self._sample_rate),
+            ])
+        elif mode_lower == "spikes_bandlimited":
+            raw = np.concatenate([
+                get_silence(0.5, self._sample_rate),
+                get_spike_bandlimited(
+                    freq=500.0,
+                    sample_rate=self._sample_rate,
+                    volume=vol_frac,
+                    cutoff_hz=SPIKE_BANDLIMIT_HZ,
+                ),
                 get_silence(0.5, self._sample_rate),
             ])
         elif mode_lower == "chirp":

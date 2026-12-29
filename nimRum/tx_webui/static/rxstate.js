@@ -1,12 +1,33 @@
+/******************************************************************************
+ * Copyright (C) 2021-2026 AbtAudio AB
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * As a special exception, you may link this program with the nimRumLib
+ * shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+ * AbtAudio AB without those libraries being subject to the GPL-3.0.
+ ******************************************************************************/
+
 // Shared interpretation of one RX client entry from /api/status.
 //
 // Both the topology canvas and the status list have to answer the same
 // questions about a client — what state is it in, is it still reporting, how
-// good is its link — and they used to answer them separately. They then
-// disagreed: the topology kept drawing the Locked+ marker on a device that had
-// stopped replying, and the two net-grade rules differed for a client with
-// packet loss but no WiFi stats. Anything derived from a client entry belongs
-// here so there is one answer per question.
+// good is its link. Answered separately, they can disagree: for example one
+// view drawing the Locked+ marker on a device that has stopped replying, or two
+// net-grade rules differing for a client with packet loss but no WiFi stats.
+// Anything derived from a client entry belongs here so there is one answer per
+// question.
 (function(global) {
     'use strict';
 
@@ -34,9 +55,7 @@
      *
      * Green is reserved for Excellent, and everything below it runs
      * amber -> orange -> red. That is the whole rule: **anything but green is
-     * preventing best level.** Good used to be light green and was then also
-     * painted red by a separate boolean, which is what a colour scheme with two
-     * sources of truth does.
+     * preventing best level.**
      */
     var NET_RING_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#22c55e'];
     var NET_RING_NAMES = ['Poor', 'Marginal', 'Good', 'Excellent'];
@@ -80,19 +99,15 @@
 
     // A client that stopped sending CLI replies keeps whatever status it last
     // reported, so the status alone cannot be trusted. A live device in
-    // finetuning (status 0) has coFiltStdDevUs > 0 once its filter starts
-    // producing output (~30s after boot), so all-zero metrics with status >= 0
+    // finetuning (status 0) has coFiltStdDevUs > 0 once its clock estimate starts
+    // producing output (shortly after boot), so all-zero metrics with status >= 0
     // means nothing is coming back from it.
     function isLost(c) {
         if (!c) return false;
-        /* marginSct/marginCst used to be part of this test. They are zeroed
-         * in a public build, which would have removed two of the seven guards and made
-         * a live device more likely to be called Lost. Only fields that survive both
-         * builds may be used here.
+        /* Only fields that every library build reports may be used here.
          *
-         * This is a heuristic because there is no per-client staleness on /api/status -
-         * TX serves the last reply it got, indefinitely. An age field is the real fix
-         * and would replace this entirely. docs/STATE.md, known issues. */
+         * This is a heuristic because /api/status has no per-client age: TX serves
+         * the last reply it got, indefinitely. An age field would replace it. */
         return (c.status >= 0 && c.coFiltStdDevUs === 0 &&
                 c.avgTtaUs === 0 && c.wifiSignal === 0 &&
                 c.rxMissedPkts === 0);

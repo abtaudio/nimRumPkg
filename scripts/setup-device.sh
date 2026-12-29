@@ -1,4 +1,24 @@
 #!/usr/bin/env bash
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 # setup-device.sh — prepare a Raspberry Pi for nimRum
 #
 # EXPERIMENTAL, AND WE WOULD LIKE YOUR FEEDBACK.
@@ -41,8 +61,8 @@ DRY_RUN=false
 
 BACKUP_SUFFIX=".nimrum-original"
 
-# Overlay names as shipped by Raspberry Pi OS. Read off real devices rather than from
-# memory; `ls /boot/firmware/overlays | grep -i <vendor>` is the authority if yours is
+# Overlay names as shipped by Raspberry Pi OS;
+# `ls /boot/firmware/overlays | grep -i <vendor>` is the authority if yours is
 # missing. The list is deliberately short — common HATs plus an escape hatch.
 DAC_LABELS=(
     "HiFiBerry DAC / DAC Zero / MiniAmp (PCM5102A)"
@@ -94,8 +114,7 @@ detect_model() {
 
 # A HAT that carries an ID EEPROM describes itself, and the firmware loads its overlay
 # from that EEPROM at boot — no dtoverlay line is needed, and adding one is redundant at
-# best. Verified on our own boards: a HiFiBerry DAC+ with an EEPROM runs with zero
-# dtoverlay lines in config.txt, while two boards without one each need theirs declared.
+# best. A HAT without an EEPROM needs its overlay declared in config.txt.
 detect_hat() {
     HAT_VENDOR=""
     HAT_PRODUCT=""
@@ -160,7 +179,7 @@ ask_dac() {
     # A self-describing HAT is already configured by the firmware. Offer that as the
     # default rather than asking the user to name an overlay it does not need — and if
     # they pick one anyway, that is their call, since a blank or wrong EEPROM happens
-    # (one of our own reads product_id 0x0000).
+    # (e.g. one that reads product_id 0x0000).
     if [ -n "$HAT_PRODUCT" ]; then
         echo "    This board reports a HAT that describes itself:"
         echo "        ${HAT_VENDOR:-unknown vendor} ${HAT_PRODUCT}"
@@ -220,6 +239,11 @@ build_plan() {
     [ "$NEW_HOSTNAME" != "$(hostname)" ] && \
         plan_add "hostname: $(hostname) -> ${NEW_HOSTNAME}"
     plan_add "disable NTP: systemctl disable --now systemd-timesyncd"
+    if [ -d /etc/NetworkManager/dispatcher.d ]; then
+        plan_add "install NetworkManager dispatcher: 90-nimrum-no-bgscan (stops the WiFi roam scan)"
+    else
+        plan_add "WiFi roam scan: no NetworkManager dispatcher.d — see doc/INSTALL.md if you use WiFi"
+    fi
 
     if [ "$DAC_OVERLAY" = "__none__" ]; then
         plan_add "audio: left untouched"
@@ -300,6 +324,34 @@ apply_ntp() {
     ok "systemd-timesyncd disabled"
 }
 
+apply_no_bgscan() {
+    # NetworkManager's default background scan takes the radio off-channel on a
+    # timer. That costs a receiver far more than it costs a laptop: clock
+    # synchronisation has to re-converge afterwards, and that takes longer
+    # than the interruption itself, so sync drops on a sawtooth. The full
+    # reasoning, and why this is a dispatcher script rather than a configuration
+    # setting, is in the script's own header.
+    local here src dst
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    src="${here}/device-config/networkmanager/90-nimrum-no-bgscan"
+    dst=/etc/NetworkManager/dispatcher.d/90-nimrum-no-bgscan
+
+    if [ ! -d /etc/NetworkManager/dispatcher.d ]; then
+        warn "no /etc/NetworkManager/dispatcher.d — skipped the WiFi roam-scan fix."
+        warn "If this device uses WiFi, see doc/INSTALL.md to do it by hand."
+        return 0
+    fi
+    if [ ! -f "$src" ]; then
+        warn "not found: ${src} — skipped the WiFi roam-scan fix"
+        return 0
+    fi
+    if install -m 0755 -o root -g root "$src" "$dst"; then
+        ok "installed ${dst}"
+    else
+        fail "could not install ${dst}"
+    fi
+}
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -355,6 +407,7 @@ cp -n "$CONFIG_TXT" "${CONFIG_TXT}${BACKUP_SUFFIX}" && \
 
 apply_hostname
 apply_ntp
+apply_no_bgscan
 [ "$DAC_OVERLAY" != "__none__" ] && apply_audio_config
 
 echo ""

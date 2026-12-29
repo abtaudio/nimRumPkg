@@ -1,3 +1,24 @@
+/******************************************************************************
+ * Copyright (C) 2021-2026 AbtAudio AB
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * As a special exception, you may link this program with the nimRumLib
+ * shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+ * AbtAudio AB without those libraries being subject to the GPL-3.0.
+ ******************************************************************************/
+
 (function() {
     'use strict';
 
@@ -124,7 +145,7 @@
         var roleMap = {};
         if (layoutDef && layoutDef.channels) {
             Object.keys(layoutDef.channels).forEach(function(k) {
-                roleMap[parseInt(k)] = layoutDef.channels[k];
+                roleMap[parseInt(k, 10)] = layoutDef.channels[k];
             });
         }
 
@@ -198,9 +219,9 @@
         // Event: channel dropdown change
         tableEl.querySelectorAll('select[data-field="channel"]').forEach(function(sel) {
             sel.addEventListener('change', function() {
-                var idx = parseInt(sel.getAttribute('data-idx'));
+                var idx = parseInt(sel.getAttribute('data-idx'), 10);
                 var val = sel.value;
-                applyChange(idx, val === '' ? null : parseInt(val));
+                applyChange(idx, val === '' ? null : parseInt(val, 10));
             });
         });
 

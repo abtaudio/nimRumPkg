@@ -26,13 +26,13 @@ import yaml
 from nimRum.common import nimRumConfigDoc
 
 try:
-    from yaml import CLoader as Loader, CDumper as Dumper
+    from yaml import CLoader as Loader
 except ImportError:
-    from yaml import Loader, Dumper
+    from yaml import Loader
 
 
-# pcmMode — playback backend. Values match LIB_PREZO_HAL_PLAY_MODE_* in
-# libPrezoHalPlay.h and are passed straight to the C library.
+# pcmMode — playback backend. Values must match the C library's playback-mode
+# constants; they are passed straight through.
 PCM_MODE_DUMMY = 0
 PCM_MODE_AUTO = 1
 PCM_MODE_MMAP = 2
@@ -54,8 +54,8 @@ PCM_MODE_LEGACY_INTS = {
     3: PCM_MODE_WRITEI,
 }
 
-# printLevel — printout verbosity. Matches LIB_PREZO_LOG_LEVEL_* in
-# libNimRumTargetSettings.h. Not to be confused with logEnable (.dat files).
+# printLevel — printout verbosity. Must match the C library's log levels.
+# Not to be confused with logEnable (.dat files).
 PRINT_LEVELS = {
     "err": 0,
     "warn": 1,
@@ -73,7 +73,7 @@ class nimRumRxCfg:
             cfgFile.close()
             self.usefulPath = os.path.dirname(os.path.abspath(configFile))
             print("Read: " + configFile)
-        except:
+        except (OSError, yaml.YAMLError):
             print("****************************************************************")
             print("Failed opening RX configuration file: " + configFile)
             print("  No worries. There will be one written when lib is closed down")
@@ -94,10 +94,10 @@ class nimRumRxCfg:
         self._setDefault("logEnable", default=0)
         self._setDefault("logPath", default=self.usefulPath)
         # NOTE by default. The per-cycle RX diagnostics that would flood the
-        # ~20 MB journal (about an hour on a chatty unit) sit at debug, so note
-        # now carries only the low-rate 'alive' heartbeat and sparse lifecycle
-        # lines — cheap enough to keep on, and it makes a synced-but-silent RX
-        # visible. Set printLevel: warn to quieten, debug for the full sync line.
+        # size-limited journal sit at debug, so note carries only the low-rate
+        # 'alive' heartbeat and sparse lifecycle lines. That is cheap enough to
+        # keep on, and it makes a synced-but-silent RX visible. Set printLevel:
+        # warn to quieten, debug for the full sync line.
         self._setDefault("printLevel", default="note")
         self._setDefault("pcmDevName", default="default")
         self._setDefault("volumeDevName", default="default")
@@ -107,7 +107,7 @@ class nimRumRxCfg:
         self._setDefault("ssh_user", default="")
 
     def _setDefault(self, keyName, default=None):
-        if not keyName in self.cfg["nimRumRXConfig"]:
+        if keyName not in self.cfg["nimRumRXConfig"]:
             print("Using default value for: " + keyName + " = " + str(default))
             self.cfg["nimRumRXConfig"][keyName] = default
 
@@ -199,7 +199,7 @@ class nimRumRxCfg:
         if isinstance(val, int):
             return val
         try:
-            # Accept "710", "710.0" and float 710.0; reject "710us".
+            # Accept "710" and " 710 "; reject "710us" (and "710.0").
             return int(str(val).strip())
         except (TypeError, ValueError):
             print(
@@ -244,7 +244,7 @@ class nimRumRxCfg:
             file.write(helpStr)
             yaml.dump(self.cfg, file)
             file.close()
-        except:
+        except (OSError, yaml.YAMLError):
             print("Failed writing: " + fileName)
 
 

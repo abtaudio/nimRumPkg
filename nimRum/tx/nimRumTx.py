@@ -19,14 +19,12 @@
 # shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
 # AbtAudio AB without those libraries being subject to the GPL-3.0.
 
-import sys
 import os
 
-from nimRum.tx import libNimRumTx_py as txLib
-from nimRum.common import nimRumPyCommon
-from nimRum.tx import nimRumTxCfg
-from nimRum.common import nimRumPyLed
+from nimRum.common import nimRumPyCommon, nimRumPyLed
 from nimRum.tonegen import ToneGenChannel
+from nimRum.tx import libNimRumTx_py as txLib
+from nimRum.tx import nimRumTxCfg
 from nimRum.tx.nimRumTxStatusApi import NimRumTxStatusApi
 
 
@@ -78,9 +76,9 @@ class nimRumTx(nimRumPyCommon.nimRumPyCommon):
 
         The source FIFO dwell is deliberately NOT subtracted here, though it does
         add to the end-to-end figure (the FIFO sits upstream of TX's timestamping,
-        so 100 ms configured with a 4-packet FIFO delivers ~132 ms).
+        so its dwell comes on top of the configured latency).
 
-        Subtracting it was tried and rejected: the configured latency
+        It is not subtracted because the configured latency
         is the TX->RX jitter budget, sized from how good that link is, and TX
         validates it against each client's measured network minimum. Taking source
         dwell out of it would silently erode every client's margin because someone
@@ -113,8 +111,8 @@ class nimRumTx(nimRumPyCommon.nimRumPyCommon):
         #                       network minimum.
         #   srcFifoLatencyUs  — what the source-side FIFO adds. Upstream of TX's
         #                       timestamping, so it is additive, and it depends on
-        #                       the source's own transport rather than on the fleet.
-        # Subtracting the second from the first was tried and rejected: it would
+        #                       the source's own transport rather than on the receivers.
+        # Subtracting the second from the first is deliberately avoided: it would
         # erode every client's jitter margin because one source happens to be
         # unstable. Show both and let the number that matters be visible.
         st["totalLatencyUs"] = self.cfg.latency + st.get("srcFifoLatencyUs", 0)
@@ -187,7 +185,7 @@ class nimRumTx(nimRumPyCommon.nimRumPyCommon):
             else:
                 self.volumeSet(cliId=cliId, val=val)
         elif cmd == "setMainVolume":
-            # Live only. Persisting here rewrote the whole txConfig.yaml on every
+            # Live only. Persisting here would rewrite the whole txConfig.yaml on every
             # slider step, which is both flash wear and a corruption window on a
             # file that holds the entire client configuration. The Levels tab
             # writes startupVolume explicitly instead.
@@ -198,6 +196,16 @@ class nimRumTx(nimRumPyCommon.nimRumPyCommon):
             # Same action as mute on the IR remote / LanCtrl: temporary mute,
             # which silences everything and is cleared by any volume change.
             self.cfg.volumeMuteToggle()
+        elif cmd == "triggerImagePull":
+            # Ask one client to fetch a new image and reboot into it. The command
+            # travels in the encrypted server header, unicast to that client, so
+            # it is addressed and authenticated by the fleet key. A client whose
+            # firmware does not implement it ignores it, so this is safe to send
+            # to anything - but it is still a reboot, so it is never broadcast.
+            cli_id = req.get("cliId")
+            if cli_id is None or not 0 <= cli_id < self.cfg.numOfCli:
+                return {"error": f"bad cliId {cli_id}"}
+            txLib.c_libNimRumTxSetClientCommand(cli_id, txLib.SRV_CMD_IMAGE_PULL)
         elif cmd == "setSource":
             txLib.c_nimRumAudioSourceRx_setActiveSourceId(req.get("sourceId", 0))
         elif cmd == "setLatency":
@@ -252,7 +260,8 @@ class nimRumTx(nimRumPyCommon.nimRumPyCommon):
         """Start signal injection for calibration.
 
         Args (from req dict):
-            mode: Signal type — 'chirp', 'sinus', 'spikes' or 'buffer'.
+            mode: Signal type — 'chirp', 'sinus', 'spikes',
+                'spikes_bandlimited' or 'buffer'.
             targetIdx: Client index to inject signal on (others get silence).
                        If list, inject on all listed indices.
                        If -1 or absent, inject on all clients.
@@ -263,8 +272,9 @@ class nimRumTx(nimRumPyCommon.nimRumPyCommon):
             oneShot: If True, stop after buffer is exhausted (default True
                      for chirp/buffer, False for sinus/spikes).
         """
-        from nimRum.tonegen import ToneGenChannel
         import numpy as np
+
+        from nimRum.tonegen import ToneGenChannel
 
         mode = req.get("mode", "chirp")
         volume = req.get("volume", 100)

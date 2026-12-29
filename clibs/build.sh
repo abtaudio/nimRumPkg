@@ -1,4 +1,24 @@
 #!/usr/bin/env bash
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 # build.sh — Build all C libraries (audio_source + dsp) for arm64 and armv7
 #
 # Usage:
@@ -63,14 +83,9 @@ build_lib() {
         # Re-configure when VERSION is newer than the build directory, not only when the
         # directory is missing.
         #
-        # CMake reads VERSION at CONFIGURE time and bakes the parts in as -D defines, so
-        # skipping configure freezes them. That hid a real fault for three weeks: the
-        # AudioSource wire version was derived from the major, our build dirs were
-        # configured while it was 1, and the value stayed 1 through the whole 1.x -> 2.7.0
-        # history. Only a fresh clone would have compiled anything different — i.e. the
-        # bug was invisible here and waiting for the first public recipient. The wire
-        # version is pinned now, but the display fields still come from VERSION and the
-        # same staleness would apply to anything added later.
+        # CMake reads VERSION at configure time and bakes the parts in as -D defines, so
+        # skipping configure would freeze them at whatever version first configured the
+        # build directory.
         local buildCmd="cd /home/nimble/nimRumPkg && \
             if [ ! -d ${build_dir} ] || [ VERSION -nt ${build_dir}/CMakeCache.txt ]; then \
                 cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=${cmakeToolchain} -DTARGET_ARCH=${ARCH} \
@@ -90,7 +105,7 @@ build_lib() {
         # artefact and is gitignored, so it exists in a tree that has built before and
         # nowhere else. Without this the first build in a new checkout fails with
         # "cp: cannot create regular file 'clibs/out/<arch>/'" after the compile has
-        # already succeeded - found by building an exported public tree.
+        # already succeeded.
         mkdir -p "clibs/out/${ARCH}"
         if [ -f "RESULT/${ARCH}/nimRum/${output_so}" ]; then
             cp "RESULT/${ARCH}/nimRum/${output_so}" "clibs/out/${ARCH}/"

@@ -15,36 +15,55 @@ Multi-room wireless audio streaming over WiFi/Ethernet with sub-sample synchroni
 
 **This means you can put multiple wireless speakers in the same room and have them play together** — for music or as surround speakers — without the timing issues that plague other wireless audio solutions.
 
-![nimRum Topology View](https://raw.githubusercontent.com/abtaudio/nimRumPkg/v2.8.8/doc/nimRum-topology.png)
+![nimRum Topology View](https://raw.githubusercontent.com/abtaudio/nimRumPkg/v2.9.0/doc/nimRum-topology.png)
 
 ## How the pieces fit
 
 Four roles, all of them just software — one box can be several at once, and every link is
 UDP over localhost, Ethernet or Wi-Fi:
 
-![nimRum architecture](https://raw.githubusercontent.com/abtaudio/nimRumPkg/v2.8.8/doc/nimRum-architecture.png)
+![nimRum architecture](https://raw.githubusercontent.com/abtaudio/nimRumPkg/v2.9.0/doc/nimRum-architecture.png)
 
 ## Install
 
 ```bash
 # Prerequisites
-sudo apt install libavcodec-dev libavformat-dev libavutil-dev libasound2-dev \
-                 libsndfile1-dev screen
+sudo apt install python3-pip alsa-utils libasound2-dev libsndfile1-dev \
+                 libavcodec-dev libavformat-dev libavutil-dev
 
-# Install
-pip3 install nimRum
+# Install (system-wide, which is what the systemd units expect)
+sudo pip3 install --break-system-packages nimRum
 ```
+
+`--break-system-packages` is needed on Raspberry Pi OS Bookworm and newer, which refuse
+a plain system-wide `pip install`. The audio source (`runNimRumAudioSource`) needs the
+FFmpeg libraries of Raspberry Pi OS Trixie; transmitter and receivers do not use them.
 
 ## Quick start
 
 ### Transmitter (TX)
 
 ```bash
-runNimRumTx myfile.wav      # Stream a file
-runNimRumTx                 # Stream from line-in/S/PDIF
+runNimRumTx
 ```
 
-First run creates a `txConfig.yaml` template — configure receiver hostnames and channel mapping there.
+First run creates a `txConfig.yaml` template in `~/nimRum/` — configure receiver
+hostnames and channel mapping there. The easiest way is the Web UI's **Config** tab,
+which edits the TX configuration and every receiver's and source's configuration from
+one page, with a field reference beside the editor.
+
+### Audio source (SRC)
+
+TX plays whatever an audio source sends it. The source can run on the TX itself or
+on another device:
+
+```bash
+runNimRumAudioSource                    # line-in or S/PDIF, from audioSourceConfig.yaml
+runNimRumAudioSource --file music.wav   # play a file (WAV, FLAC, ...) in a loop
+```
+
+Settings are in `audioSourceConfig.yaml`, see
+[`nimRum/audio_source/audioSourceConfig.md`](https://github.com/abtaudio/nimRumPkg/blob/v2.9.0/nimRum/audio_source/audioSourceConfig.md).
 
 ### Receiver (RX)
 
@@ -69,7 +88,7 @@ before it:
 
 1. **Flash Raspberry Pi OS and get the device on the network.** Nothing here does that
    for you. Raspberry Pi Imager can preload SSH, WiFi and a hostname;
-   [`doc/headless-install.md`](https://github.com/abtaudio/nimRumPkg/blob/v2.8.8/doc/headless-install.md) covers the awkward version, with
+   [`doc/headless-install.md`](https://github.com/abtaudio/nimRumPkg/blob/v2.9.0/doc/headless-install.md) covers the awkward version, with
    no monitor and no ethernet.
 2. **`setup-device.sh`** — hostname, NTP, audio and DAC overlay (below).
 3. **`pip3 install nimRum`** on the device.
@@ -107,7 +126,7 @@ playback settings stay at their auto-detecting defaults.
 
 The commands above run in the foreground, which is fine for trying things out. For a
 permanent installation the package ships ready-made unit files in
-[`device-config/`](https://github.com/abtaudio/nimRumPkg/tree/v2.8.8/device-config):
+[`device-config/`](https://github.com/abtaudio/nimRumPkg/tree/v2.9.0/device-config):
 
 ```
 device-config/systemd/     One unit per role: rx, tx, webui, src, meas
@@ -150,7 +169,7 @@ journalctl -u nimrum-rx -f
 - Optional IR remote control (volume/mute via LIRC)
 - Optional rotary encoder for volume
 - RGB LED status indicator
-- Auto-start and restart-on-failure via systemd units (see [device-config/](https://github.com/abtaudio/nimRumPkg/tree/v2.8.8/device-config))
+- Auto-start and restart-on-failure via systemd units (see [device-config/](https://github.com/abtaudio/nimRumPkg/tree/v2.9.0/device-config))
 
 ## Hardware
 
@@ -158,7 +177,10 @@ journalctl -u nimrum-rx -f
 - **OS:** 64-bit Raspberry Pi OS on Pi 3 and newer. A 32-bit Pi 2 is not in the list
   above and needs Bullseye if you use one anyway — we measured XRUNs on that board under
   Debian 13 (Trixie), caused by a kernel driver rather than by nimRum.
-- **Network:** WiFi 5 (802.11ac) on 5GHz recommended, or Ethernet
+- **Network:** WiFi 5 (802.11ac) on 5GHz, or Ethernet. For receivers on WiFi we
+  strongly recommend a USB adapter with the **MediaTek MT7612U** chipset, for example
+  [this dual-band adapter](https://thepihut.com/products/dual-band-usb-wifi-adapter-for-raspberry-pi-5ghz-2-4ghz-mt7612u).
+  It is the adapter we have had the best results with across our own receivers.
 - **Sound cards:** HifiBerry, IQAudio, JustBoom, or any ALSA-compatible card. A HAT with
   an ID EEPROM is detected by the firmware and needs no overlay configuring.
 - **Not supported:** the Raspberry Pi's built-in analog audio output (the 3.5mm jack).
@@ -179,6 +201,15 @@ something misbehaves:
 - **Disable unused sound devices.** The Pi's built-in analog output is noisy, and HDMI
   audio will otherwise compete for the default card.
 
+## Feedback and bug reports
+
+Found a bug, or have a suggestion? Please
+[open an issue on GitHub](https://github.com/abtaudio/nimRumPkg/issues) — others can
+then see that it is known, and follow it. If you have no GitHub account, mail
+[evaluate@abtaudio.tech](mailto:evaluate@abtaudio.tech).
+
+Please report security problems by mail only, not in a public issue.
+
 ## License
 
 This package contains two kinds of thing under two different licences. Which applies
@@ -186,15 +217,15 @@ depends on the artefact, so they are listed rather than summarised:
 
 | Artefact | Licence |
 |---|---|
-| All Python in `nimRum/`, plus `scripts/`, `tests/`, `doc/` | **GPL-3.0-or-later**, with a linking exception for the nimRumLib binaries — [LICENSE.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.8.8/LICENSE.txt) |
-| C sources under `clibs/dsp/` and `clibs/audio_source/`, and the libraries built from them (`libnimRumDSP.so`, `nimRumAudioSource_ct.so`) | **GPL-3.0-or-later**, same as the Python — [LICENSE.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.8.8/LICENSE.txt) |
-| The pre-built nimRumLib binaries `libNimRumTx_ct.so` and `libNimRumRx_ct.so` | **Proprietary.** Private and evaluation use only; no redistribution and no commercial use without written permission — [LICENSE-nimRumLib.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.8.8/LICENSE-nimRumLib.txt) |
+| All Python in `nimRum/`, plus `scripts/`, `tests/`, `doc/` | **GPL-3.0-or-later**, with a linking exception for the nimRumLib binaries — [LICENSE.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.9.0/LICENSE.txt) |
+| C sources under `clibs/dsp/` and `clibs/audio_source/`, and the libraries built from them (`libnimRumDSP.so`, `nimRumAudioSource_ct.so`) | **GPL-3.0-or-later**, same as the Python — [LICENSE.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.9.0/LICENSE.txt) |
+| The pre-built nimRumLib binaries `libNimRumTx_ct.so` and `libNimRumRx_ct.so` | **Proprietary.** Private and evaluation use only; no redistribution and no commercial use without written permission — [LICENSE-nimRumLib.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.9.0/LICENSE-nimRumLib.txt) |
 
 In short: everything whose source is in this repository is GPL-3.0-or-later. The two
 nimRumLib binaries are not, their source is not published, and they state the same terms
 in their own startup banner.
 
-The linking exception in [LICENSE.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.8.8/LICENSE.txt) is what allows GPL-3.0 code in this
+The linking exception in [LICENSE.txt](https://github.com/abtaudio/nimRumPkg/blob/v2.9.0/LICENSE.txt) is what allows GPL-3.0 code in this
 package to link against those two proprietary libraries.
 
 Commercial licensing: [AbtAudio AB](https://www.abtaudio.tech).
@@ -203,4 +234,4 @@ Commercial licensing: [AbtAudio AB](https://www.abtaudio.tech).
 
 - Website: [www.abtaudio.tech](https://www.abtaudio.tech)
 - PyPI: [pypi.org/project/nimRum](https://pypi.org/project/nimRum/)
-- Changelog: [CHANGELOG.md](https://github.com/abtaudio/nimRumPkg/blob/v2.8.8/CHANGELOG.md)
+- Changelog: [CHANGELOG.md](https://github.com/abtaudio/nimRumPkg/blob/v2.9.0/CHANGELOG.md)

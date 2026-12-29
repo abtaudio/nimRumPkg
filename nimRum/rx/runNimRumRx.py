@@ -23,9 +23,10 @@ import os
 
 from nimRum.rx import nimRumRx
 
+
 def main():
     configFile = "./rxConfig.yaml"
-    if os.path.exists(configFile) == False:
+    if not os.path.exists(configFile):
         configFile = os.path.join(os.path.expanduser("~"), "nimRum/rxConfig.yaml")
 
     rx = nimRumRx.nimRumRx(configFile=configFile)

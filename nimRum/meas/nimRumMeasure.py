@@ -20,14 +20,13 @@
 # AbtAudio AB without those libraries being subject to the GPL-3.0.
 
 import argparse
+import os
 import signal
 import time
-import numpy as np
 
+import numpy as np
 import sounddevice
 import wavio
-from pathlib import Path
-import os 
 
 from nimRum.meas import nimRumMeasSpikes
 
@@ -37,19 +36,19 @@ sudo apt-get install libportaudio2
 sudo apt-get install libopenblas-dev
 """
 
-class NIMRUM_MEAS(): 
+class NIMRUM_MEAS():
 
     def __init__(self, cfg, maxTime_sec=5*60):
         self.cfg = cfg
         self.maxTime_sec = float(maxTime_sec)
         self.dataEmpty = True
 
-        self.dataFileName = os.path.join(self.cfg['resultFolder'], "nimRumMeas.wav") 
+        self.dataFileName = os.path.join(self.cfg['resultFolder'], "nimRumMeas.wav")
 
         if self.cfg['measMode'] == 'synchErr':
             self.measType = nimRumMeasSpikes.NIMRUM_MEAS_SPIKES(capRate=self.cfg['sampleRate'], maxTime_sec=60*60, maxInt=self.cfg['maxInt'], resultFolder=self.cfg['resultFolder'], verbose=self.cfg.get('verbose', False))
         else:
-            print("ERROR: Unknown measure type: {}".format(capRate=self.cfg['measMode']))
+            print("ERROR: Unknown measure type: {}".format(self.cfg['measMode']))
 
     def _limitdata(self):
         blockSize = int(self.cfg['sampleRate'] * self.cfg['interval'])
@@ -84,7 +83,7 @@ def getCfg():
     parser.add_argument('--sampleRate', '-f', type=float, default=48000, help='Sample rate: 0=Use device default')
     parser.add_argument('--sampleSize', '-s', type=str, default='int32', help='Sample size: float32|int32|int16|int8|uint8')
     parser.add_argument('--measMode', '-m', type=str, default='synchErr', help='Meaure mode: synchErr|chirp|...')
-    parser.add_argument('--verbose', '-v', action="store_true", help='Print every rejected spike candidate. Off by default: it was 25%% of one 72h log, and the counts are summarised at each store anyway')
+    parser.add_argument('--verbose', '-v', action="store_true", help='Print every rejected spike candidate. Off by default: it is a large share of the log, and the counts are summarised at each store anyway')
     parser.add_argument('--storeData', '-S',  action="store_true", help='Store all collected data to file')
     parser.add_argument('--resultFolder', '-R',  default='/home/pi/LOGS', help='Folder where measurements are stored')
 
@@ -163,8 +162,7 @@ def main():
             # NOT `pass`. A bare spin here burns a full core and, worse, holds
             # the GIL - which the PortAudio callback thread needs in order to
             # run callBack() at all. That starves the capture: the process sits
-            # at 100% CPU while the log stops advancing, which is exactly the
-            # "nimrum-meas hangs at 100% CPU with a frozen log" symptom.
+            # at 100% CPU while the log stops advancing.
             time.sleep(0.1)
 
 

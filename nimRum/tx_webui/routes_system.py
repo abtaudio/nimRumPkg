@@ -1,11 +1,31 @@
 #!/usr/bin/env python3
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """System and config routes — fleet management, updates, and device configuration."""
 
 import os
 
 from flask import Blueprint, jsonify, request
 
-from nimRum.tx_webui.app import _device_registry, _SSH_KEY_PATH
+from nimRum.tx_webui.app import _SSH_KEY_PATH, _device_registry
 
 system_bp = Blueprint('system_bp', __name__)
 
@@ -14,6 +34,7 @@ system_bp = Blueprint('system_bp', __name__)
 # ---------------------------------------------------------------------------
 
 import nimRum.tx_fleet.pypkg_deploy as _sys_deploy
+
 _sys_deploy.configure(_device_registry, _SSH_KEY_PATH)
 
 import nimRum.tx_fleet.device_info as _device_info
@@ -31,8 +52,8 @@ def api_system_tx_version():
 @system_bp.route("/api/system/pypi-latest")
 def api_system_pypi_latest():
     """Check latest nimrum version available on PyPI."""
-    import urllib.request
     import json as _json
+    import urllib.request
     try:
         url = "https://pypi.org/pypi/nimrum/json"
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
@@ -105,8 +126,8 @@ def api_system_restart_tx():
 @system_bp.route("/api/system/reboot-tx", methods=["POST"])
 def api_system_reboot_tx():
     """Reboot the TX device (full system reboot)."""
-    import threading
     import subprocess
+    import threading
 
     def _do_reboot():
         subprocess.run(["sudo", "reboot"], timeout=10)

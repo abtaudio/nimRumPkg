@@ -1,0 +1,130 @@
+#!/bin/sh
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
+# 90-nimrum-no-bgscan — stop the WiFi roam scan from breaking audio sync.
+#
+# WHY THIS EXISTS
+#
+# NetworkManager hands wpa_supplicant a default background-scan policy of
+# "simple:30:-65:300": scan every 30 s while the signal is below -65 dBm,
+# otherwise every 300 s. The scan is there to keep a list of roaming
+# candidates warm, so that if the client ever needs to move to another access
+# point it can do so instantly. It is unconditional — it does not first ask
+# whether a roam is needed — and the signal strength only selects which of the
+# two intervals applies.
+#
+# That is sensible for a laptop or a phone. It is actively harmful on a
+# receiver that is bolted to a wall and will never roam anywhere, because a
+# scan takes the radio off-channel. The audio stream is paced, the receiver is
+# holding a buffer of tens of milliseconds, and its clock synchronisation needs
+# a steady run of packet arrivals to stay converged. Losing the channel for a
+# scan sweep costs far more than the scan is worth: the sync has to
+# re-converge afterwards, and that takes substantially longer than the
+# interruption itself. The result is a sawtooth — sync recovers, the next scan
+# fires, sync drops again.
+#
+# The lower branch of that policy is the real trap. A device sitting near the
+# -65 dBm threshold switches to scanning every 30 s, which is shorter than the
+# recovery takes, so it never re-locks at all. That presents as a receiver with
+# a permanently poor clock-offset estimate, which is easy to mistake for a
+# hardware or driver limitation of the device itself.
+#
+# WHO IS AFFECTED
+#
+# Only receivers whose network is managed by NetworkManager, because that is
+# what injects the policy. A receiver using systemd-networkd, dhcpcd or
+# wpa_supplicant directly has no background-scan policy set at all and needs
+# nothing done. So a mixed fleet can show this plainly on some devices and not
+# at all on others, which makes it easy to misattribute to the wireless adapter
+# or the board rather than to the network stack.
+#
+# Whether a particular adapter rides out a scan better than another is a
+# separate question and not one this addresses.
+#
+# WHY NOT A CONFIGURATION SETTING
+#
+# There is no NetworkManager option for this. It is not in NetworkManager.conf,
+# and NetworkManager builds the policy string in code rather than reading it
+# from anywhere. wpa_supplicant's own configuration file is not consulted
+# either, because NetworkManager drives the supplicant over D-Bus and supplies
+# the network block itself.
+#
+# WHY NOT PIN THE BSSID
+#
+# Setting 802-11-wireless.bssid on the connection profile does suppress the
+# scan — NetworkManager omits the policy entirely when a profile names a fixed
+# BSSID — and it needs no script. It is still the wrong tool here, for two
+# reasons. A pinned BSSID refuses every other access point even after the link
+# drops, so a firmware update, a replaced access point or a moved node leaves a
+# receiver that cannot associate at all; a receiver with no wired fallback then
+# needs physical access. And because it lives in the profile, it survives a
+# reboot — so rebooting, the obvious thing to try after changing the network,
+# is exactly what does not recover it.
+#
+# WHAT THIS DOES INSTEAD
+#
+# Clear the scan policy at runtime, on every connect. Nothing is written to any
+# profile, so there is no stored BSSID to go stale: the device associates
+# freely each time, then stops looking until the next connect. The background
+# scan only runs in the connected state, so clearing it does not affect
+# recovery — if the link genuinely drops, the supplicant performs its normal
+# full scan and reassociates to whatever is actually there.
+#
+# If you change your wireless network, reconnect or reboot the receivers and
+# they will pick again from scratch.
+#
+# INSTALL
+#
+#   install -m 0755 -o root -g root \
+#       90-nimrum-no-bgscan /etc/NetworkManager/dispatcher.d/
+#
+# Verify, on a connected receiver — the second command should print nothing:
+#
+#   wpa_cli -i wlan0 list_networks
+#   wpa_cli -i wlan0 get_network <current-id> bgscan
+#
+# and `journalctl -t nimrum-no-bgscan` records each time it fires.
+
+IFACE="$1"
+ACTION="$2"
+
+[ "$ACTION" = "up" ] || exit 0
+
+# Wireless interfaces only.
+[ -d "/sys/class/net/$IFACE/wireless" ] || exit 0
+
+command -v wpa_cli >/dev/null 2>&1 || exit 0
+
+# The network id is whichever block is CURRENT. It is not always 0, and it is
+# renumbered whenever NetworkManager rewrites the supplicant configuration.
+netid=$(wpa_cli -i "$IFACE" list_networks 2>/dev/null \
+        | awk -F'\t' '/\[CURRENT\]/ {print $1; exit}')
+
+[ -n "$netid" ] || exit 0
+
+# An empty string is how wpa_supplicant is told "no background scan module".
+if wpa_cli -i "$IFACE" set_network "$netid" bgscan '""' >/dev/null 2>&1; then
+    logger -t nimrum-no-bgscan "bgscan disabled on $IFACE (network $netid)"
+else
+    logger -t nimrum-no-bgscan "FAILED to disable bgscan on $IFACE (network $netid)"
+fi
+
+exit 0

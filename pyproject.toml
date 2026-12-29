@@ -71,3 +71,42 @@ runNimRumMeas = "nimRum.meas.nimRumMeasure:main"
 runNimRumAudioSource = "nimRum.audio_source.run_audio_source:main"
 runNimRumToneGen = "nimRum.audio_source.run_tonegen:main"
 runNimRumWebUI = "nimRum.tx_webui.nimRumWebUI:main"
+
+
+# ---------------------------------------------------------------------------
+# Python lint. ZERO TOLERANCE: the check fails on any finding, and the selected
+# set below is at zero, so a finding means something was just introduced.
+#
+# The rules live here so the repo is independently lintable.
+#
+# WHY NOT EVERY RULE. The same reason eslint:all is unusable: parts of the full
+# set contradict each other, and ruff says so itself - enabling all of D warns
+# that D203 and D211 are incompatible, and D212 and D213 are incompatible, then
+# silently drops one of each pair. A config that cannot be satisfied teaches
+# people to ignore output, which is the thing this is meant to prevent.
+#
+# So: everything that finds bugs is on and at zero; the large stylistic sets
+# are deferred deliberately.
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+# Not 3.12: requires-python is >=3.9, and letting ruff assume newer makes it
+# suggest syntax older devices cannot run, such as zip(strict=) from 3.10.
+target-version = "py39"
+extend-exclude = ["obsolete", ".venv-test", ".venv", "build", "dist", "RESULT"]
+
+[tool.ruff.lint]
+# F   pyflakes          - undefined names, unused imports, broken .format()
+# E7  pycodestyle       - bare except, == None, == True, ambiguous `l`, semicolons
+# E9  pycodestyle       - syntax and IO errors
+# W   pycodestyle       - trailing whitespace
+# B   flake8-bugbear    - closure-over-loop-variable, raise-without-from, mutable
+#                         and call-valued default arguments
+# I   isort             - import order
+# FA102                 - `X | None` without `from __future__ import annotations`,
+#                         which fails at import on Python 3.9
+select = ["F", "E7", "E9", "W", "B", "I", "FA102"]
+
+# Nothing is ignored. If a finding is wrong, fix the code or change the select
+# list deliberately - do not add entries here to make a number go down.
+ignore = []

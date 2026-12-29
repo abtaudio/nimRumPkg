@@ -1,9 +1,30 @@
+/******************************************************************************
+ * Copyright (C) 2021-2026 AbtAudio AB
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * As a special exception, you may link this program with the nimRumLib
+ * shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+ * AbtAudio AB without those libraries being subject to the GPL-3.0.
+ ******************************************************************************/
+
 (function() {
     'use strict';
 
     // One wire volume step in dB. Must match VOL_DB_PER_STEP in nimRumTxCfg.py
-    // and LIB_PREZO_SOFT_VOL_DB_PER_STEP in libPrezoMagicPipe.h. volCal is
-    // stored in steps, so it needs converting before it is shown as dB.
+    // and the receiver's volume step. volCal is stored in steps, so it needs
+    // converting before it is shown as dB.
     var VOL_DB_PER_STEP = 0.5;
 
     // --- DOM elements ---
@@ -234,8 +255,8 @@
                     setStatus('Deploy failed: ' + data.error, 'error');
                 } else if (data && data.level_warning) {
                     // A clamped volCal means the measurement is out of range,
-                    // not that the speaker needs ±10 dB. Writing it silently is
-                    // what hid the "+10 on LFE, -10 on fronts" bug for weeks.
+                    // not that the speaker needs ±10 dB, so surface it to the
+                    // user instead of reporting a plain success.
                     setStatus('✓ Deployed to ' + speaker + ' — ⚠ '
                               + data.level_warning, 'warn');
                 } else {
@@ -288,6 +309,11 @@
                     if (autoDeploy && !cancelled) {
                         return deploySpeaker(speaker);
                     }
+                    // Nothing to chain in this branch. Returned explicitly rather
+                    // than falling off the end: a non-thenable resolves the chain
+                    // immediately, which is the intent, and saying so keeps
+                    // consistent-return honest instead of switched off.
+                    return null;
                 })
                 .then(function() { next(); })
                 .catch(function(err) {
@@ -348,7 +374,11 @@
         try {
             var data = { speakers: speakers, timestamp: Date.now() };
             localStorage.setItem(FLEET_CAL_CACHE_KEY, JSON.stringify(data));
-        } catch (e) {}
+        } catch (e) {
+            // Caching is best-effort: localStorage throws when it is disabled
+            // (private mode) or full. Losing the cache costs a refetch, so there
+            // is nothing to report and nothing to recover.
+        }
     }
 
     function formatFleetCalCacheAge(timestamp) {
@@ -434,7 +464,10 @@
         var selected = getSelectedSpeakers();
         try {
             localStorage.setItem('nimrum_cal_fleet_selection', JSON.stringify(selected));
-        } catch (e) {}
+        } catch (e) {
+            // Best-effort: see saveFleetCalCache. The selection is a convenience,
+            // not state the backend depends on.
+        }
     }
 
     function restoreFleetSelection() {
@@ -449,7 +482,10 @@
                 checks[i].checked = selected.indexOf(name) >= 0;
             }
             updateFleetButtons();
-        } catch (e) {}
+        } catch (e) {
+            // Either localStorage is unavailable or the stored JSON is stale/corrupt.
+            // Both mean "no remembered selection", which is the default anyway.
+        }
     }
 
     function updateFleetButtons() {
@@ -960,9 +996,9 @@
         });
     });
 
-    // Override deploy button to handle imported bands when they're active
-    var _originalDeployHandler = null;
-
+    // Override the deploy button for imported bands. Done with a capture-phase
+    // listener plus stopImmediatePropagation rather than by saving and chaining
+    // the original handler - there is deliberately nothing stored here.
     deployBtn.addEventListener('click', function(e) {
         if (!_importedBands) return;  // Let original handler work for measured
 
@@ -996,7 +1032,6 @@
     }, true);  // Use capture to run before original handler
 
     // Clear imported state when a new measurement is started
-    var _origMeasureClick = measureBtn.onclick;
     measureBtn.addEventListener('click', function() {
         _importedBands = null;
         importStatusEl.textContent = '';

@@ -1,0 +1,30 @@
+[Unit]
+# nimRum: disable WiFi power save on every wireless interface at boot.
+#
+# For hosts that do NOT run NetworkManager — dhcpcd + wpa_supplicant, or
+# systemd-networkd. Where NetworkManager IS in use, prefer the native setting in
+# device-config/networkmanager/90-nimrum-no-powersave.conf instead of this unit;
+# both together are harmless but only one is needed.
+#
+# WHY it matters is in that .conf file: power save costs nothing in packet loss
+# or signal, but destroys arrival timing, which is the one property a receiver
+# with a jitter buffer depends on.
+#
+# SCOPE: this sets the interface at boot. `iw set power_save` is a per-netdev
+# setting and survives re-association, but NOT an interface down/up cycle or a
+# reboot, which is how a device configured by hand quietly reverts. That is why
+# this is a unit and not a one-off command.
+Description=nimRum: disable WiFi power save
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Every interface with a wireless directory, so this needs no interface name and
+# works unchanged on built-in radios and USB adapters alike. `|| true` so one
+# absent interface cannot fail the unit.
+ExecStart=/bin/sh -c 'for w in /sys/class/net/*/wireless; do [ -e "$w" ] || continue; d=$(basename $(dirname $w)); iw dev "$d" set power_save off || true; done'
+
+[Install]
+WantedBy=multi-user.target

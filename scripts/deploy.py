@@ -1,16 +1,36 @@
 #!/usr/bin/env python3
-"""deploy_cli.py — CLI fleet deploy using shared nimRumFleetDeploy logic.
 
-Replaces the bash deploy.sh script. Uses nimrum_devices.yaml from TX
-as the single source of truth for the device list.
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
+"""deploy.py — CLI fleet deploy using shared nimRumFleetDeploy logic.
+
+Uses nimrum_devices.yaml from TX as the single source of truth for the
+device list.
 
 Usage:
-    python3 scripts/deploy_cli.py                   Deploy to all RX/SRC devices
-    python3 scripts/deploy_cli.py -d "4 42"         Deploy to specific devices
-    python3 scripts/deploy_cli.py -b                Deploy + restart
-    python3 scripts/deploy_cli.py -r                Deploy + reboot
-    python3 scripts/deploy.py --tx myTX           Specify TX host (or set NIMRUM_TX_HOST)
-    python3 scripts/deploy_cli.py --wheel-dir dist/ Specify wheel directory
+    python3 scripts/deploy.py                   Deploy to all RX/SRC devices
+    python3 scripts/deploy.py -d "4 42"         Deploy to specific devices
+    python3 scripts/deploy.py -b                Deploy + restart
+    python3 scripts/deploy.py -r                Deploy + reboot
+    python3 scripts/deploy.py --tx myTX         Specify TX host (or set NIMRUM_TX_HOST)
+    python3 scripts/deploy.py --wheel-dir dist/ Specify wheel directory
 
 The device list is fetched from TX's nimrum_devices.yaml. If TX is
 unreachable, use -d flag to specify devices manually.
@@ -19,7 +39,6 @@ unreachable, use -d flag to specify devices manually.
 import argparse
 import glob
 import os
-import subprocess
 import sys
 import time
 
@@ -29,13 +48,11 @@ PKG_DIR = os.path.dirname(SCRIPT_DIR)
 sys.path.insert(0, PKG_DIR)
 
 from nimRum.common.nimRumFleetDeploy import (
-    SSH_OPTS_DEFAULT,
-    deploy_fleet,
-    deploy_single_device,
-    fetch_device_registry_from_tx,
-    select_wheel_for_arch,
     _build_ssh_opts,
     _run_ssh,
+    deploy_fleet,
+    fetch_device_registry_from_tx,
+    load_external_deployers,
 )
 
 # Terminal colors
@@ -91,21 +108,17 @@ def get_devices_from_tx(tx_host: str, ssh_opts: list, by_ip: bool = False) -> li
 
         # Reach devices by the hostname TX reports, not by its learned address.
         #
-        # Both come from TX's registry at runtime, so neither reintroduces the
-        # hardcoded `prezo{i}` construction that leaked the naming scheme into
-        # this repo. But an IP defeats ~/.ssh/config, whose Host blocks match on
-        # hostname: `<ip>` gets neither the right User nor the right IdentityFile,
-        # and TX only carries ssh_user for the few devices whose discovery ping
-        # reported one. Deploying by IP failed on 14 of 15 devices with
-        # `Permission denied (publickey)` while plain `ssh <hostname>` worked on
-        # every one of them - and it deployed to the 15th, which is worse than
-        # failing on all of them, because a wire-breaking release then lands on
-        # part of the fleet.
+        # An IP defeats ~/.ssh/config, whose Host blocks match on hostname:
+        # `<ip>` gets neither the right User nor the right IdentityFile, and TX
+        # only carries ssh_user for devices whose discovery ping reported one.
+        # The typical result is `Permission denied (publickey)` on most devices
+        # and success on a few, which is worse than failing on all of them,
+        # because a wire-breaking release then lands on part of the fleet.
         #
         # --by-ip keeps the address path for a machine with no SSH config, DNS or
         # mDNS. It is a flag rather than a fallback on purpose: an implicit
         # fallback needs a name lookup to decide, and gethostbyname has no
-        # timeout, so an absent device stalls the whole deploy for ~40 s.
+        # timeout, so an absent device can stall the whole deploy for tens of seconds.
         if by_ip and ip:
             target = f"{sshUser}@{ip}" if sshUser else ip
         else:
@@ -116,6 +129,10 @@ def get_devices_from_tx(tx_host: str, ssh_opts: list, by_ip: bool = False) -> li
             "ip": ip,
             "target": target,
             "roles": roles,
+            # How the device says it can be updated. Absent means it reported nothing,
+            # which the dispatch layer reads as the default method, so a device whose
+            # library does not report update methods stays deployable with no action.
+            "update_methods": info.get("update_methods") or [],
         })
 
     return sorted(devices, key=lambda d: d["hostname"])
@@ -249,8 +266,12 @@ def main():
         results[hostname] = result
         if result.get("ok"):
             ok(f"{hostname:12s} deployed")
+        elif result.get("skipped"):
+            step(f"{hostname:12s} skipped — {result.get('reason', 'no handler')}")
         else:
             fail(f"{hostname:12s} {result.get('error', 'unknown error')}")
+
+    load_external_deployers()
 
     deploy_fleet(
         wheel_paths=wheels,
@@ -286,6 +307,7 @@ def main():
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
     fail_count = 0
+    skip_count = 0
     for dev in sorted(devices, key=lambda d: d["hostname"]):
         hostname = dev["hostname"]
         r = results.get(hostname, {"error": "not attempted"})
@@ -293,15 +315,26 @@ def main():
             action = "deployed + restarted" if args.restart else \
                      "deployed + rebooting" if args.reboot else "deployed"
             print(f"  {GREEN}✓{NC} {hostname:12s} {action}")
+        elif r.get("skipped"):
+            # Not a failure. A device that cannot take a wheel is not broken, and
+            # counting it as failed would teach people to ignore the red line.
+            print(f"  {CYAN}–{NC} {hostname:12s} "
+                  f"skipped ({r.get('reason', 'no handler')})")
+            skip_count += 1
         else:
             print(f"  {RED}✗{NC} {hostname:12s} {r.get('error', 'failed')}")
             fail_count += 1
 
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
+    if skip_count > 0:
+        step(f"{skip_count} device(s) skipped — no handler for their update method")
+
     if fail_count > 0:
         warn(f"{fail_count} device(s) failed")
         sys.exit(1)
+    elif skip_count > 0:
+        ok(f"All {len(devices) - skip_count} deployable device(s) deployed successfully")
     else:
         ok("All devices deployed successfully")
 

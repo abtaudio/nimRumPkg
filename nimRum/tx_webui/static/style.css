@@ -272,3 +272,25 @@ button:disabled, .btn:disabled {
 .reset-counters-btn:hover:not(:disabled) { border-color: #94a3b8; }
 .reset-counters-btn:disabled { opacity: 0.5; cursor: default; }
 .legend-note { font-size: 0.7rem; opacity: 0.75; }
+
+/* Page-owned tooltip (tooltip.js): survives the per-second re-render. */
+.nim-tip {
+    position: fixed;
+    display: none;
+    z-index: 1000;
+    max-width: min(420px, 90vw);
+    padding: 8px 10px;
+    background: #1f2937;
+    color: #f9fafb;
+    border: 1px solid #4b5563;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.4;
+    pointer-events: none;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+[data-tip] {
+    cursor: help;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+}

@@ -56,11 +56,8 @@
             <span class="legend-item"><span class="dot" style="background:#22c55e"></span>Locked/+</span>
             <span class="legend-item"><span class="dot" style="background:#475569"></span>Lost/No contact</span>
         </div>
-        <!-- Filled by topology.js from rxstate's NET_RING_COLORS/NAMES. It was four
-             hardcoded colours, which went stale the moment the scheme changed: the
-             canvas rings drew amber for Good while this legend still showed light
-             green. Same defect as the Status page had, in a second file - so it is
-             generated here too rather than duplicated. -->
+        <!-- Filled by topology.js from rxstate's NET_RING_COLORS/NAMES, so the legend
+             cannot drift from the colours the canvas rings use. -->
         <div class="topo-legend" id="net-legend">
             <span class="legend-label"><b>Outer:</b> Network</span>
         </div>

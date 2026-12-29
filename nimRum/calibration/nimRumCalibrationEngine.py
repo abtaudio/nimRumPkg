@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Calibration measurement engine.
 
 Records audio from UMIK-1 via arecord, computes transfer function,
@@ -9,7 +28,7 @@ import os
 import struct
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional
 
 import numpy as np
@@ -17,6 +36,8 @@ import numpy as np
 from nimRum.calibration.nimRumCalibrationProfile import (
     CalibrationProfile,
     EQBand,
+)
+from nimRum.calibration.nimRumCalibrationProfile import (
     save_profile as _save_profile,
 )
 from nimRum.calibration.nimRumEQMath import (
@@ -45,7 +66,7 @@ EQ_FIT_RANGES = {
 #   subwoofer:  30-100 sits inside the 25-120 fit range but off the rolloff
 #               edges.
 # Levels from different bands are only comparable by convention, not
-# physically — see the volCal item in docs/TODO.md.
+# physically.
 LEVEL_BANDS = {
     'full-range': (200.0, 8000.0),
     'subwoofer': (30.0, 100.0),
@@ -545,8 +566,8 @@ class CalibrationEngine:
 
         A band-limited speaker must not be measured outside its own band:
         200-8000 Hz contains no subwoofer output at all, so a subwoofer
-        measured there reads as mic noise floor. That produced the
-        "+10 on LFE, -10 on fronts" clamp artefact (see docs/TODO.md).
+        measured there reads as mic noise floor, and the level fit would then
+        clamp to its limits.
 
         Args:
             tf: Transfer function from compute_transfer_function().
@@ -586,7 +607,7 @@ class CalibrationEngine:
         """
         with open(path, 'rb') as f:
             # Skip WAV header — find 'data' chunk
-            header = f.read(44)
+            f.read(44)
             # Simple WAV parser: look for 'data' subchunk
             f.seek(0)
             raw = f.read()
@@ -681,7 +702,7 @@ class CalibrationEngine:
             freqs: Frequency array.
 
         Returns:
-            Estimated Q value, clamped to [0.5, 10.0].
+            Estimated Q value, clamped to [0.5, MAX_Q].
         """
         peak_val = error[peak_idx]
         if abs(peak_val) < 0.1:

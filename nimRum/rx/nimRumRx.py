@@ -23,14 +23,9 @@ import os
 import subprocess
 import sys
 
+from nimRum.common import nimRumCheckHW, nimRumPyCommon, nimRumPyLed, nonBlockingConsole
 from nimRum.rx import libNimRumRx_py as rxLib
-
-from nimRum.common import nimRumPyCommon
-from nimRum.rx import nimRumRxCfg
-from nimRum.common import nimRumCheckHW
-from nimRum.common import nimRumPyLed
-from nimRum.rx import nimRumRxVolumeConversion
-from nimRum.common import nonBlockingConsole
+from nimRum.rx import nimRumRxCfg, nimRumRxVolumeConversion
 
 global mySelf
 
@@ -83,10 +78,9 @@ class nimRumRx(nimRumPyCommon.nimRumPyCommon):
 
         self.lclPrint(f"Device ID: {self.myId} (0x{self.myId:04X})")
 
-        # Exit non-zero on failure so systemd's Restart=on-failure retries. The
-        # previous code path called quit() here, which exits 0 — systemd recorded
-        # status=0/SUCCESS and never restarted, leaving the receiver inactive until
-        # someone started it by hand.
+        # Exit non-zero on failure so systemd's Restart=on-failure retries. quit()
+        # would exit 0, systemd would record status=0/SUCCESS and never restart,
+        # leaving the receiver inactive until someone started it by hand.
         try:
             self.bcastAddr, self.useLocalClock = self.getBCAddr(self.cfg.get("nic"))
         except RuntimeError as exc:
@@ -177,7 +171,8 @@ class nimRumRx(nimRumPyCommon.nimRumPyCommon):
                 self.led.off()
 
                 # Return code 0 = clean exit (e.g. signal-triggered shutdown).
-                # Do not restart — let the process exit so atexit/dataLogger flushes.
+                # Do not restart; let the process exit so atexit handlers and the
+                # data logs flush.
                 if res == 0:
                     self.run = 0
 

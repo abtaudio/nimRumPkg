@@ -48,7 +48,7 @@ NIM_RUM_DSP_EXPORT int nimRumDSP_init(const char *config_path, int sample_rate, 
  * Process audio data in-place.
  *
  * Called by libNimRumRx on every audio frame batch, right before the data
- * is written to ALSA (via magicPipe). The plugin must process the data
+ * is written to ALSA. The plugin must process the data
  * in-place and return immediately (real-time safe).
  *
  * @param data         Array of channel pointers. data[ch][i] = sample i of channel ch.

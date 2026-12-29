@@ -22,3 +22,13 @@ platformName.txt
 # Editor/IDE
 .vscode/
 *.swp
+
+# Test venv. check.sh suggests creating .venv-test here; it must never be
+# committed — a checked-in venv ships absolute paths and a second copy of every
+# dependency, and this repo is published.
+.venv-test/
+.venv/
+
+# Only here if someone installs eslint locally rather than using the distro one.
+# check.sh deliberately needs neither, so this should stay empty.
+node_modules/

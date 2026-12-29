@@ -22,7 +22,7 @@
 """
 Hardware and software detection for nimRum devices.
 
-Detects board type (Raspberry Pi / Orange Pi), architecture, OS version,
+Detects board type, architecture, OS version,
 and kernel info. Use as a single source of truth for platform-dependent
 decisions throughout the codebase.
 
@@ -32,15 +32,13 @@ Usage:
 
     if hw.is_rpi:
         ...
-    if hw.is_opi:
+    if hw.is_aarch64:
         ...
 """
 
-import os
 import platform
 import re
 import subprocess
-
 
 # Board type constants
 BOARD_RPI = "rpi"
@@ -118,7 +116,7 @@ class nimRumCheckHW:
         device with pcmMode in rxConfig.yaml. Nothing to decide here — this is
         reporting only.
 
-        Background: ALSA >= 1.2.10 (Trixie) returns POLLERR from poll() and
+        Why the version matters: ALSA >= 1.2.10 (Trixie) returns POLLERR from poll() and
         EBADFD from snd_pcm_start() on several pcm512x DACs, so those systems
         need the rw path. Older ALSA (Bullseye 1.2.4, Bookworm 1.2.8) works
         with mmap access.
@@ -154,7 +152,7 @@ class nimRumCheckHW:
 
         # Try /proc/asound/version
         try:
-            with open("/proc/asound/version", "r") as f:
+            with open("/proc/asound/version", "r"):
                 # "Advanced Linux Sound Architecture Driver Version k6.18.34."
                 # Not the lib version but better than nothing
                 pass
@@ -183,9 +181,7 @@ class nimRumCheckHW:
         """Check if this platform is supported by nimRum."""
         if self.arch not in ("aarch64", "armv7l", "armv6l"):
             return False
-        if self.board_type == BOARD_UNKNOWN:
-            return False
-        return True
+        return self.board_type != BOARD_UNKNOWN
 
     def print_info(self):
         """Print detected hardware/software info."""

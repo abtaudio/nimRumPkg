@@ -1,3 +1,24 @@
+/******************************************************************************
+ * Copyright (C) 2021-2026 AbtAudio AB
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * As a special exception, you may link this program with the nimRumLib
+ * shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+ * AbtAudio AB without those libraries being subject to the GPL-3.0.
+ ******************************************************************************/
+
 (function() {
     'use strict';
 
@@ -23,7 +44,6 @@
     // Two-layer mute state from TX
     var temporaryMute = false;
     var sceneMute = {};    // {cliId: bool}
-    var serverGroups = []; // groups from TX (source of truth)
 
     // Grouping thresholds (variables — may later depend on client count)
     var GLUE_THRESHOLD_DEG = 15;
@@ -107,7 +127,7 @@
 
         // Collect groups
         var groupMap = {};
-        for (var i = 0; i < n; i++) {
+        for (i = 0; i < n; i++) {
             var root = find(i);
             if (!groupMap[root]) groupMap[root] = [];
             groupMap[root].push(i);
@@ -115,7 +135,7 @@
 
         var groups = [];
         var keys = Object.keys(groupMap);
-        for (var k = 0; k < keys.length; k++) {
+        for (k = 0; k < keys.length; k++) {
             groups.push(groupMap[keys[k]]);
         }
         return groups;
@@ -163,32 +183,64 @@
 
     // --- Angle persistence ---
 
+    // Stored by speaker NAME: a position-keyed array would put every angle on the
+    // wrong speaker once the client list changed order. A speaker with no stored angle
+    // gets its default slot on the circle.
     function loadAngles(n) {
         try {
             var saved = JSON.parse(localStorage.getItem('nimrum_topo_angles'));
-            if (saved && saved.length === n) return saved;
-        } catch(e) {}
+            if (Array.isArray(saved)) {
+                // Old position-keyed format: only trustworthy for the same count.
+                return saved.length === n ? saved : null;
+            }
+            if (!saved || typeof saved !== 'object') return null;
+            var out = new Array(n);
+            var found = 0;
+            for (var i = 0; i < n; i++) {
+                var name = (clients[i] || {}).name;
+                if (name && typeof saved[name] === 'number') {
+                    out[i] = saved[name];
+                    found++;
+                } else {
+                    out[i] = i * 2 * Math.PI / n - Math.PI / 2;
+                }
+            }
+            return found > 0 ? out : null;
+        } catch (e) {
+            // No stored angles, or stored JSON that no longer parses. Both mean
+            // "use the default layout".
+        }
         return null;
     }
 
     function saveAngles() {
-        localStorage.setItem('nimrum_topo_angles', JSON.stringify(angles));
+        var byName = {};
+        try {
+            var old = JSON.parse(localStorage.getItem('nimrum_topo_angles'));
+            if (old && !Array.isArray(old) && typeof old === 'object') byName = old;
+        } catch (e) {
+            // Unreadable old value: start a fresh map.
+        }
+        for (var i = 0; i < angles.length; i++) {
+            var name = (clients[i] || {}).name;
+            if (name) byName[name] = angles[i];
+        }
+        localStorage.setItem('nimrum_topo_angles', JSON.stringify(byName));
     }
 
     // Distribute angles respecting groups: speakers in the same group are placed
     // close together (INTRA_GROUP_GAP), groups are separated equally around circle.
     /* Angular span of a group's arc: [start, end] with end >= start, unnormalised.
      *
-     * ONE definition, used by both the renderer and the hit test. They used to compute
-     * this separately and disagreed: the renderer took the smallest enclosing arc via
-     * the largest-gap method, while the hit test normalised each angle independently and
-     * took min/max — which for a group straddling the 0/2pi wrap yields the COMPLEMENT
-     * of its real span, i.e. nearly the whole circle. That group then swallowed clicks
-     * meant for every other group, and since the search returns the first match, the
-     * wrong group got muted while the arcs on screen looked perfectly correct.
+     * ONE definition, used by both the renderer and the hit test, so they cannot
+     * disagree. It takes the smallest enclosing arc via the largest-gap method.
+     * Normalising each angle independently and taking min/max instead yields, for a
+     * group straddling the 0/2pi wrap, the COMPLEMENT of its real span, i.e. nearly
+     * the whole circle: that group would swallow clicks meant for every other group
+     * while the arcs on screen looked correct.
      *
      * With N groups round a circle, one of them straddles the wrap most of the time, so
-     * this was not an edge case.
+     * this is not an edge case.
      */
     function groupArcSpan(grp, padding) {
         var a = grp.map(function(idx) { return angles[idx]; });
@@ -221,13 +273,8 @@
         // point of grouping. Centre distance for a fraction f of overlap is
         // (1 - f) * 2 * rxR, and the arc between two nodes is outerR * theta.
         //
-        // It used to be a fixed 8 degrees — a constant answer to a question
-        // that depends on canvas size — which collapsed a three-speaker group into a
-        // single blob with three labels printed over each other. The labels were the
-        // real problem, and they are now placed radially and staggered, so the nodes are
-        // free to overlap on purpose. Briefly went the other way, forcing a clear gap,
-        // which spread groups so wide the ring had to shrink and the whole diagram
-        // looked cramped on a phone.
+        // Derived from the canvas size rather than a fixed angle, and labels are
+        // placed radially and staggered, so overlapping nodes stay readable.
         var INTRA_OVERLAP = 0.4;
         var intraRad = ((1 - INTRA_OVERLAP) * 2 * rxR) / Math.max(outerR, 1);
 
@@ -243,7 +290,7 @@
 
         // Place each group sequentially around the circle
         var pos = -Math.PI / 2;
-        for (var g = 0; g < groups.length; g++) {
+        for (g = 0; g < groups.length; g++) {
             var grp = groups[g];
             for (var j = 0; j < grp.length; j++) {
                 var idx = grp[j];
@@ -315,7 +362,7 @@
             if (!sceneMute[cliIds[i]]) { anyUnmuted = true; break; }
         }
         var newState = anyUnmuted; // if any unmuted → mute all, else unmute all
-        for (var i = 0; i < cliIds.length; i++) {
+        for (i = 0; i < cliIds.length; i++) {
             sceneMute[cliIds[i]] = newState;
         }
         draw();
@@ -338,10 +385,10 @@
         /* Size from the PARENT's content width, not from the canvas's own rect.
          *
          * The canvas rect is whatever CSS last gave it, which on first layout can be
-         * wider than the panel it sits in — so the canvas overhung to the right, its
-         * centre landed right of the panel centre, and the right-hand label was clipped
-         * by the panel rather than by the canvas. A label clamp in canvas coordinates
-         * cannot see that, which is why the earlier one had no effect.
+         * wider than the panel it sits in — so the canvas would overhang to the right,
+         * its centre would land right of the panel centre, and the right-hand label
+         * would be clipped by the panel rather than by the canvas. A label clamp in
+         * canvas coordinates cannot see that.
          *
          * Centred explicitly too: a block canvas narrower than its container sits left
          * otherwise, which would move the problem rather than fix it.
@@ -361,9 +408,8 @@
         cx = W / 2;
         cy = H / 2;
         // Labels sit radially OUTSIDE the ring, so the ring must leave room for them.
-        // It used to be a flat fraction, then was reduced once labels moved out — but a
-        // fixed fraction is wrong across screen sizes, because label text is sized in
-        // CSS pixels while the ring scales with the canvas. On a phone the same three
+        // A fixed fraction would be wrong across screen sizes, because label text is
+        // sized in CSS pixels while the ring scales with the canvas. On a phone the same three
         // lines eat proportionally far more room, so the ring has to pull in and the
         // speakers sit closer together. cssW, not W: dpr must not change the decision.
         var cssW = W / dpr;
@@ -410,7 +456,7 @@
 
         // Draw sector indicators (subtle arcs at outer edge showing each speaker's sector)
         var sectorHalfRad = (GLUE_THRESHOLD_DEG / 2) * Math.PI / 180;
-        for (var i = 0; i < n; i++) {
+        for (i = 0; i < n; i++) {
             ctx.beginPath();
             ctx.arc(cx, cy, outerR + rxR + 8 * dpr, angles[i] - sectorHalfRad, angles[i] + sectorHalfRad);
             ctx.strokeStyle = '#475569';
@@ -453,8 +499,8 @@
         }
 
         // Also draw single-speaker "group" arcs (for mute toggle)
-        for (var g = 0; g < groups.length; g++) {
-            var grp = groups[g];
+        for (g = 0; g < groups.length; g++) {
+            grp = groups[g];
             if (grp.length !== 1) continue;
             var idx = grp[0];
             var a = normalizeAngle(angles[idx]);
@@ -471,9 +517,9 @@
         // Draw RX circles
         var netRingColorMap = rxState.NET_RING_COLORS;
 
-        for (var i = 0; i < n; i++) {
-            var x = cx + outerR * Math.cos(angles[i]);
-            var y = cy + outerR * Math.sin(angles[i]);
+        for (i = 0; i < n; i++) {
+            x = cx + outerR * Math.cos(angles[i]);
+            y = cy + outerR * Math.sin(angles[i]);
             var c = clients[i];
 
             var netGrade = rxState.netRingGrade(c);
@@ -551,8 +597,8 @@
             /* Keep the text inside the canvas.
              *
              * A node at 3 o'clock puts its label to the right of itself, and
-             * "center (nimrum-rx3)" is wider than the margin the ring leaves — so it was
-             * drawn clipped as "cente". Shrinking the ring until the longest label
+             * "center (nimrum-rx3)" is wider than the margin the ring leaves — so it would
+             * be drawn clipped as "cente". Shrinking the ring until the longest label
              * happened to fit would be guessing; measuring is not. Nudging the anchor
              * inward costs a few pixels of alignment and never truncates a name.
              */
@@ -640,17 +686,33 @@
 
     // --- Hit testing ---
 
+    /* Viewport coordinates from a pointer, mouse OR touch event.
+     *
+     * Needed because the canvas listens for whichever family the browser has (see
+     * the listener registration below). Pointer and mouse events carry clientX/clientY
+     * on the event itself; touch events carry them on a TouchList. `touches` is EMPTY
+     * on touchend, so the final position of a drag has to come from `changedTouches` —
+     * reading `touches[0]` there yields undefined and the drag ends at NaN.
+     */
+    function eventPoint(e) {
+        if (e.touches && e.touches.length) return e.touches[0];
+        if (e.changedTouches && e.changedTouches.length) return e.changedTouches[0];
+        return e;
+    }
+
     function getAngleFromEvent(e) {
         var rect = canvas.getBoundingClientRect();
-        var x = (e.clientX - rect.left) * dpr - cx;
-        var y = (e.clientY - rect.top) * dpr - cy;
+        var p = eventPoint(e);
+        var x = (p.clientX - rect.left) * dpr - cx;
+        var y = (p.clientY - rect.top) * dpr - cy;
         return Math.atan2(y, x);
     }
 
     function hitRx(e) {
         var rect = canvas.getBoundingClientRect();
-        var mx = (e.clientX - rect.left) * dpr;
-        var my = (e.clientY - rect.top) * dpr;
+        var p = eventPoint(e);
+        var mx = (p.clientX - rect.left) * dpr;
+        var my = (p.clientY - rect.top) * dpr;
         for (var i = 0; i < clients.length; i++) {
             var x = cx + outerR * Math.cos(angles[i]);
             var y = cy + outerR * Math.sin(angles[i]);
@@ -662,15 +724,17 @@
 
     function hitTxCircle(e) {
         var rect = canvas.getBoundingClientRect();
-        var mx = (e.clientX - rect.left) * dpr - cx;
-        var my = (e.clientY - rect.top) * dpr - cy;
+        var p = eventPoint(e);
+        var mx = (p.clientX - rect.left) * dpr - cx;
+        var my = (p.clientY - rect.top) * dpr - cy;
         return (mx * mx + my * my) <= txR * txR;
     }
 
     function hitGroupArc(e) {
         var rect = canvas.getBoundingClientRect();
-        var mx = (e.clientX - rect.left) * dpr - cx;
-        var my = (e.clientY - rect.top) * dpr - cy;
+        var p = eventPoint(e);
+        var mx = (p.clientX - rect.left) * dpr - cx;
+        var my = (p.clientY - rect.top) * dpr - cy;
         var dist = Math.sqrt(mx * mx + my * my);
         if (Math.abs(dist - groupR) > GROUP_ARC_HIT * dpr) return -1;
         var clickAngle = normalizeAngle(Math.atan2(my, mx));
@@ -679,8 +743,8 @@
             var grp = groups[g];
             // Exactly the span the arc was drawn with, so what you click is what you see.
             var span = groupArcSpan(grp, grp.length > 1 ? 0.15 : 0.1);
-            // Compare in the span's own frame rather than normalising the ends, which is
-            // what broke on wrap: shift the click by whole turns until it is at or after
+            // Compare in the span's own frame rather than normalising the ends, which
+            // fails on wrap: shift the click by whole turns until it is at or after
             // the start, then a single range test is correct either way.
             var a = clickAngle;
             while (a < span[0]) a += 2 * Math.PI;
@@ -690,34 +754,42 @@
         return -1;
     }
 
-    // --- Pointer events ---
+    // --- Input events ---
 
-    canvas.addEventListener('pointerdown', function(e) {
+    function onDown(e) {
         var idx = hitRx(e);
         if (idx >= 0) {
             dragging = idx;
-            canvas.setPointerCapture(e.pointerId);
+            // Pointer capture keeps the drag alive when the finger leaves the canvas.
+            // Absent in the mouse/touch fallback, where the window-level move and up
+            // listeners below do the same job.
+            if (canvas.setPointerCapture && e.pointerId !== undefined) {
+                canvas.setPointerCapture(e.pointerId);
+            }
             canvas.style.cursor = 'grabbing';
             e.preventDefault();
             return;
         }
         // Centre circle: same action as mute on the remote (temporary mute)
         if (hitTxCircle(e)) {
+            e.preventDefault();
             sendMuteToggle();
             return;
         }
         // Check group arc click for scene mute toggle
         var g = hitGroupArc(e);
         if (g >= 0) {
+            e.preventDefault();
             var groups = computeGroupsFromBonds();
             if (g < groups.length) {
                 sendSceneMuteToggle(groups[g]);
             }
         }
-    });
+    }
 
-    canvas.addEventListener('pointermove', function(e) {
+    function onMove(e) {
         if (dragging < 0) {
+            // Hover feedback only, and only for a device that has a cursor.
             if (hitRx(e) >= 0) {
                 canvas.style.cursor = 'grab';
             } else if (hitTxCircle(e) || hitGroupArc(e) >= 0) {
@@ -727,19 +799,61 @@
             }
             return;
         }
+        // Stop the page scrolling or rubber-banding under the drag. On Pointer Events
+        // `touch-action: none` in the CSS already does this; in the touch fallback the
+        // property is unsupported, so it has to be done here.
+        e.preventDefault();
         angles[dragging] = getAngleFromEvent(e);
         updateGlueBonds(dragging);
         draw();
-    });
+    }
 
-    canvas.addEventListener('pointerup', function(e) {
+    function onUp() {
         if (dragging >= 0) {
             dragging = -1;
             canvas.style.cursor = 'default';
             saveAngles();
             syncGroupsToTx();
         }
-    });
+    }
+
+    /* Register whichever input family the browser actually has.
+     *
+     * Pointer Events are the one API that covers mouse, touch and pen together, but
+     * Safari only gained them in version 13 — and an unknown event name passed to
+     * addEventListener is silently ignored rather than throwing. So on older Safari
+     * the diagram would render and poll while every canvas interaction was dead,
+     * with nothing in the console to say why. The same vintage of Safari also
+     * ignores `touch-action`, hence the explicit preventDefault above.
+     *
+     * Touch and mouse are both registered in the fallback because neither alone is
+     * enough: iOS synthesises mouse events for a tap but not for a drag, while a
+     * mouse-only browser never fires touch events. preventDefault on touchstart
+     * suppresses the synthesised mouse events, so a tap is not handled twice.
+     */
+    if (window.PointerEvent) {
+        canvas.addEventListener('pointerdown', onDown);
+        canvas.addEventListener('pointermove', onMove);
+        canvas.addEventListener('pointerup', onUp);
+    } else {
+        canvas.addEventListener('mousedown', onDown);
+        canvas.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+
+        canvas.addEventListener('touchstart', function(e) {
+            // Multi-touch has no meaning here and the second finger would fight the
+            // drag, so only the first one is tracked.
+            if (e.touches.length > 1) return;
+            e.preventDefault();
+            onDown(e);
+        });
+        canvas.addEventListener('touchmove', function(e) {
+            if (e.touches.length > 1) return;
+            onMove(e);
+        });
+        window.addEventListener('touchend', onUp);
+        window.addEventListener('touchcancel', onUp);
+    }
 
     // Reset button
     resetBtn.addEventListener('click', function(e) { e.preventDefault(); resetAngles(); });
@@ -893,7 +1007,7 @@
     }
 
     volSlider.addEventListener('input', function() {
-        var v = parseInt(this.value);
+        var v = parseInt(this.value, 10);
         mainVolume = v;
         volLocalUntil = Date.now() + VOL_LOCAL_GRACE_MS;
         volVal.textContent = v;
@@ -906,9 +1020,7 @@
     });
 
     /* Build the network legend from the same arrays the rings are drawn with, so the
-       two cannot drift. The hardcoded version in topology.html said Good was light
-       green long after the rings had moved to amber - the same defect the Status page
-       had, in a second file. */
+       two cannot drift. */
     (function buildNetLegend() {
         var el = document.getElementById('net-legend');
         if (!el) return;

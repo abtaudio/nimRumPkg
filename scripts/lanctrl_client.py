@@ -19,7 +19,7 @@
 # shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
 # AbtAudio AB without those libraries being subject to the GPL-3.0.
 
-"""nimRumTxLanCtrlClient — Minimal UDP client for TX remote control.
+"""lanctrl_client — Minimal UDP client for TX remote control.
 
 Sends simple commands to TX over UDP. No knowledge of speakers or system
 topology needed — just volume up/down/set and mute toggle.
@@ -27,7 +27,7 @@ topology needed — just volume up/down/set and mute toggle.
 Can be used as:
   - Library: import and call send_cmd()
   - CLI: python3 lanctrl_client.py [--host <tx-hostname>] <command> [value]
-  - Interactive: python3 nimRumTxLanCtrlClient.py (keyboard control)
+  - Interactive: python3 lanctrl_client.py (keyboard control)
 
 Protocol: ASCII over UDP port 53474
   "nimRumCtrl,<command>[,<value>]"
@@ -35,7 +35,6 @@ Protocol: ASCII over UDP port 53474
 
 import os
 import socket
-import sys
 
 DEFAULT_TX_HOST = os.environ.get("NIMRUM_TX_HOST", "nimrumtx")
 DEFAULT_TX_PORT = int(os.environ.get("NIMRUM_TX_PORT", "53474"))

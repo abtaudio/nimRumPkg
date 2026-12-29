@@ -1,4 +1,24 @@
 #!/usr/bin/env python3
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Volume conversion tests.
 
 The load-bearing property: one wire volume step is 0.5 dB on every DAC in the
@@ -13,15 +33,14 @@ import pytest
 
 from nimRum.rx.nimRumRxVolumeConversion import nimRumRxVolumeConversion
 
-# Must match VOL_DB_PER_STEP in nimRumTxCfg and
-# LIB_PREZO_SOFT_VOL_DB_PER_STEP in libPrezoMagicPipe.h
+# Must match VOL_DB_PER_STEP in nimRumTxCfg and the receiver library's volume step.
 DB_PER_STEP = 0.5
 VOL_MAX = 127
 MIN_DB = -63.0
 
 
 def soft_volume_gain(volume: int) -> float:
-    """Model of _magpipe_setSoftVolumeVal in libPrezoMagicPipe.c.
+    """Model of the receiver library's software volume curve.
 
     Kept here so a change to the C curve without a matching change to the
     Python scale fails a test rather than only showing up as wrong playback
@@ -61,7 +80,7 @@ class TestNimRumSoftVolPassThrough:
     """PCM5102A and NIMRUM_SFT_VOL must not rescale the wire value.
 
     The C side applies the 0-127 / 0.5 dB scale, so any rescaling here changes
-    the dB per step. The old code mapped 0-127 onto 28-100.
+    the dB per step.
     """
 
     @pytest.mark.parametrize("pcm_type", ["PCM5102A", "NIMRUM_SFT_VOL"])

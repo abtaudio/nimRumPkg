@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """nimRumFleetDeploy — Shared fleet deploy logic used by both CLI and WebUI.
 
 Single implementation of the deploy-to-device sequence:
@@ -8,10 +27,11 @@ Single implementation of the deploy-to-device sequence:
   5. Symlink .so + ldconfig
   6. Restart services
 
-Both the CLI (scripts/deploy_cli.py) and WebUI (nimRumSystemDeploy.py)
+Both the CLI (scripts/deploy.py) and the WebUI (nimRum/tx_fleet/pypkg_deploy.py)
 call these functions.
 """
 
+import importlib
 import logging
 import os
 import subprocess
@@ -19,6 +39,97 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# UPDATE-METHOD DISPATCH
+# ---------------------------------------------------------------------------
+# A device declares how it can be updated in its discovery ping; TX persists that in
+# the registry, and deploy dispatches on it. The point of the indirection is that this
+# module implements a mechanism and knows nothing about any particular device type: a
+# handler for a method it has never heard of is registered from outside, and a device
+# whose method has no handler is SKIPPED rather than failed.
+#
+# Skipping matters beyond tidiness. If a device with no ssh counted as failed, every
+# deploy would end in a red line and "1 device(s) failed", which is exactly how a real
+# failure learns to be ignored.
+#
+# A handler takes (device, ctx) and returns the same result dict shape as
+# deploy_single_device: {"ok": True} or {"error": str}. ctx carries whatever the wheel
+# path needs plus anything a caller chose to add, so a handler with entirely different
+# needs does not force a signature change here.
+DEFAULT_UPDATE_METHOD = "wheel"
+
+_DEPLOYERS: Dict[str, Callable[[Dict, Dict], Dict]] = {}
+
+# Entry point group an external, private handler can register itself under. The entry
+# point NAME is the method name, so no registration call is needed.
+DEPLOYER_ENTRY_POINT_GROUP = "nimrum.deployers"
+
+# Comma-separated importable modules, imported for their registration side effect. For
+# a handler that is a script rather than an installed package.
+DEPLOYER_MODULES_ENV = "NIMRUM_DEPLOYER_MODULES"
+
+
+def register_deployer(name: str, fn: Callable[[Dict, Dict], Dict]) -> None:
+    """Register a handler for an update method.
+
+    Args:
+        name: Update-method name as reported by the device (e.g. "wheel").
+        fn: Callable(device, ctx) returning {"ok": True} or {"error": str}.
+    """
+    _DEPLOYERS[name] = fn
+
+
+def registered_deployers() -> List[str]:
+    """Names of all currently registered update methods."""
+    return sorted(_DEPLOYERS)
+
+
+def load_external_deployers() -> None:
+    """Discover handlers published by other packages or named in the environment.
+
+    Failures are logged and skipped: a broken optional handler must not stop a deploy
+    to the devices whose handler is fine.
+    """
+    try:
+        from importlib.metadata import entry_points
+        for ep in entry_points(group=DEPLOYER_ENTRY_POINT_GROUP):
+            try:
+                register_deployer(ep.name, ep.load())
+            except Exception as e:
+                logger.warning("Deployer entry point %s failed to load: %s", ep.name, e)
+    except Exception as e:
+        logger.debug("No deployer entry points available: %s", e)
+
+    for mod in os.environ.get(DEPLOYER_MODULES_ENV, "").split(","):
+        mod = mod.strip()
+        if not mod:
+            continue
+        try:
+            importlib.import_module(mod)
+        except ImportError as e:
+            logger.warning("Deployer module %s could not be imported: %s", mod, e)
+
+
+def _device_update_methods(dev: Dict) -> List[str]:
+    """Update methods a device dict declares, defaulting when it declares none."""
+    return list(dev.get("update_methods") or [DEFAULT_UPDATE_METHOD])
+
+
+def _select_deployer(dev: Dict) -> Tuple[str, Optional[Callable[[Dict, Dict], Dict]]]:
+    """Pick the first declared method that has a registered handler.
+
+    Returns:
+        (method_name, handler) with handler None when nothing can deploy this device.
+        The returned name is the first declared method, so the skip message names what
+        the device asked for rather than what happened to be tried last.
+    """
+    methods = _device_update_methods(dev)
+    for method in methods:
+        fn = _DEPLOYERS.get(method)
+        if fn is not None:
+            return method, fn
+    return methods[0], None
 
 # SSH options matching the project convention
 SSH_OPTS_DEFAULT = [
@@ -31,10 +142,10 @@ SSH_OPTS_DEFAULT = [
 # role is". It asks the device which nimrum-* units are enabled rather than naming
 # nimrum-rx/tx/src, so it does the right thing on a plain RX, the SRC box, and the TX
 # box (which also runs nimrum-src) alike. Oneshot units are skipped: they do boot-time
-# work (e.g. nimrum-dac loading out-of-tree DAC modules) and restarting them mid-session
-# either does nothing or leaves them failed. Both the remote deploy path and TX's own
-# self-update/restart path use this, so a hardcoded pair can no longer strand a
-# co-located service on a stale image.
+# work (e.g. loading out-of-tree DAC modules) and restarting them mid-session either
+# does nothing or leaves them failed. Both the remote deploy path and TX's own
+# self-update/restart path use this, so no co-located service is left running a
+# stale image.
 RESTART_NIMRUM_UNITS_CMD = (
     "for u in $(systemctl list-unit-files 'nimrum-*' --no-legend"
     " | awk '/enabled/{print $1}'); do"
@@ -220,13 +331,27 @@ def deploy_single_device(
                           f"(from {wheel_name}). The deploy did not take.")}
 
     # 6. Restart services — every enabled non-oneshot nimrum-* unit on this
-    #    device, role-agnostic. Shared with TX's own restart path so a hardcoded
-    #    service list can no longer strand a co-located unit. See
+    #    device, role-agnostic. Shared with TX's own restart path so no
+    #    co-located unit is left behind. See
     #    restart_all_nimrum_units / RESTART_NIMRUM_UNITS_CMD.
     if restart:
         restart_all_nimrum_units(target, ssh_opts)
 
     return {"ok": True, "version": installed_version}
+
+
+def _deploy_wheel_method(dev: Dict, ctx: Dict) -> Dict:
+    """Built-in handler for the "wheel" update method: scp + pip over ssh."""
+    return deploy_single_device(
+        target=dev["target"],
+        wheel_paths=ctx["wheel_paths"],
+        ssh_opts=ctx["ssh_opts"],
+        restart=ctx.get("restart", True),
+        with_deps=ctx.get("with_deps", False),
+    )
+
+
+register_deployer(DEFAULT_UPDATE_METHOD, _deploy_wheel_method)
 
 
 def deploy_fleet(
@@ -257,16 +382,25 @@ def deploy_fleet(
 
     def _do_one(dev: Dict) -> Tuple[str, Dict]:
         hostname = dev["hostname"]
-        target = dev["target"]
+        method, fn = _select_deployer(dev)
+        if fn is None:
+            return (hostname, {
+                "skipped": True,
+                "reason": f"no handler for update method '{method}'",
+            })
 
-        result = deploy_single_device(
-            target=target,
-            wheel_paths=wheel_paths,
-            ssh_opts=ssh_opts,
-            restart=restart,
-            with_deps=with_deps,
-        )
-        return (hostname, result)
+        ctx = {
+            "wheel_paths": wheel_paths,
+            "ssh_opts": ssh_opts,
+            "restart": restart,
+            "with_deps": with_deps,
+        }
+        try:
+            return (hostname, fn(dev, ctx))
+        except Exception as e:
+            # A handler that raises must not take the whole fleet deploy with it.
+            logger.exception("Deployer '%s' raised for %s", method, hostname)
+            return (hostname, {"error": f"{method} handler failed: {e}"})
 
     workers = min(max_workers, len(devices))
     with ThreadPoolExecutor(max_workers=workers) as pool:

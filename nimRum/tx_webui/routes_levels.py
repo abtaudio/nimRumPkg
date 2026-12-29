@@ -1,14 +1,33 @@
 #!/usr/bin/env python3
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Levels routes — per-client volume and level calibration endpoints."""
 
 import logging
 
-from flask import Blueprint, send_from_directory, jsonify, request
+from flask import Blueprint, jsonify, request, send_from_directory
 
 from nimRum.tx_webui.app import (
     STATIC_DIR,
     _find_tx_config_path,
-    _send_tx_command,
     _status_cache,
     _status_lock,
 )
@@ -101,6 +120,7 @@ def api_levels_save():
     Preserves comments and formatting via line-by-line replacement.
     """
     import re
+
     import yaml as _yaml
 
     data = request.get_json(force=True)
@@ -119,7 +139,10 @@ def api_levels_save():
 
     lines = content.split('\n')
     result_lines = []
-    current_client_idx = -1
+    # Matched by NAME. By position, an entry lands on the wrong client whenever the
+    # list the page sent and the file's client blocks differ in order or length.
+    by_name = {c.get("name"): c for c in new_clients if c.get("name")}
+    cli = None
     current_layout = None
 
     for line in lines:
@@ -130,23 +153,26 @@ def api_levels_save():
             result_lines.append(line)
             continue
 
+        # A top-level key ends the clients section
+        if re.match(r'^  [A-Za-z]', line):
+            cli = None
+
         # Detect client name
         name_match = re.match(r'^[\s-]+name:\s*(\S+)', line)
         if name_match:
-            current_client_idx += 1
+            cli = by_name.get(name_match.group(1))
             current_layout = None
 
         # Detect layout name (e.g. "      stereo:" or "      5.1(side):")
         layout_match = re.match(r'^(\s{6,})(\S+):\s*$', line)
-        if layout_match and current_client_idx >= 0:
+        if layout_match and cli is not None:
             candidate = layout_match.group(2)
             if candidate in ("stereo", "5.1(side)", "default"):
                 current_layout = candidate
 
         # Update level inside a layout block
         level_match = re.match(r'^(\s+level:\s*)-?\d+(.*)', line)
-        if level_match and current_client_idx >= 0 and current_client_idx < len(new_clients):
-            cli = new_clients[current_client_idx]
+        if level_match and cli is not None:
             if current_layout == "stereo":
                 val = cli.get("volStereoAdj", 0)
                 line = f"{level_match.group(1)}{val}{level_match.group(2)}"
@@ -156,8 +182,7 @@ def api_levels_save():
 
         # Update volCal (preserve # cal: comment)
         vol_cal_match = re.match(r'^(\s+volCal:\s*)-?\d+(.*)', line)
-        if vol_cal_match and current_client_idx >= 0 and current_client_idx < len(new_clients):
-            cli = new_clients[current_client_idx]
+        if vol_cal_match and cli is not None:
             val = cli.get("volCal", 0)
             line = f"{vol_cal_match.group(1)}{val}{vol_cal_match.group(2)}"
 

@@ -22,26 +22,104 @@
 import json
 import os
 import sys
+
 import yaml
 
 try:
-    from yaml import CLoader as Loader, CDumper as Dumper
+    from yaml import CLoader as Loader
 except ImportError:
-    from yaml import Loader, Dumper
+    from yaml import Loader
 
-from nimRum.tx import nimRumTxRemote
 from nimRum.common import nimRumRotaryEnc
-from nimRum.tx import nimRumTxLanCtrl
+from nimRum.tx import nimRumTxLanCtrl, nimRumTxRemote
 
-# Scene state file (groups + scene_mute), stored next to config
+# Scene state file (groups + scene_mute), stored next to config. Version 2 keys every
+# client by NAME. Version 1 keyed by client index, which is the position among the
+# ENABLED clients, so enabling or disabling a client moved its mute and group onto
+# another device.
 _SCENE_STATE_FILENAME = "nimRumSceneState.json"
+_SCENE_STATE_VERSION = 2
 
-# Volume range — must match LIB_PREZO_VOL_MAX in C (7-bit wire protocol)
+
+def scene_state_from_file(data: dict, names: list) -> tuple:
+    """Turn a scene-state file into runtime state for the enabled clients.
+
+    Args:
+        data: The parsed JSON file, version 1 (index keys) or 2 (name keys).
+        names: Names of the enabled clients; the position is the runtime client id.
+
+    Returns:
+        (mute, groups, saved_mute, saved_groups, legacy): mute is {client id: bool},
+        groups a list of lists of client ids covering every enabled client,
+        saved_mute {name: bool} and saved_groups (lists of names) as stored,
+        including clients that are disabled now, and legacy is True for a
+        version 1 file, whose indices are read against the current list.
+    """
+    legacy = data.get("version", 1) < _SCENE_STATE_VERSION
+    if legacy:
+        def _name(key):
+            idx = int(key)
+            return names[idx] if 0 <= idx < len(names) else None
+        saved_mute = {}
+        for key, val in data.get("sceneMute", {}).items():
+            name = _name(key)
+            if name is not None:
+                saved_mute[name] = bool(val)
+        saved_groups = []
+        for grp in data.get("groups", []):
+            members = [_name(k) for k in grp]
+            members = [m for m in members if m is not None]
+            if members:
+                saved_groups.append(members)
+    else:
+        saved_mute = {str(k): bool(v) for k, v in data.get("sceneMute", {}).items()}
+        saved_groups = [[str(m) for m in grp] for grp in data.get("groups", []) if grp]
+
+    ids = {name: i for i, name in enumerate(names)}
+    mute = {i: saved_mute.get(name, False) for i, name in enumerate(names)}
+    groups = []
+    covered = set()
+    for grp in saved_groups:
+        members = [ids[m] for m in grp if m in ids and ids[m] not in covered]
+        if members:
+            groups.append(members)
+            covered.update(members)
+    groups.extend([i] for i in range(len(names)) if i not in covered)
+    return mute, groups, saved_mute, saved_groups, legacy
+
+
+def scene_state_to_file(mute: dict, groups: list, names: list, saved_mute: dict,
+                        saved_groups: list) -> dict:
+    """Build a version-2 scene-state file from runtime state.
+
+    Clients that are disabled now keep what was stored for them: their mute, and
+    their membership in the group they shared with clients that are still enabled
+    (or their own group if none of those are).
+    """
+    out_mute = dict(saved_mute)
+    for cli_id, val in mute.items():
+        if 0 <= cli_id < len(names):
+            out_mute[names[cli_id]] = bool(val)
+    out_groups = [[names[i] for i in grp if 0 <= i < len(names)] for grp in groups]
+    out_groups = [g for g in out_groups if g]
+    enabled = set(names)
+    for grp in saved_groups:
+        away = [m for m in grp if m not in enabled]
+        if not away:
+            continue
+        home = next((g for g in out_groups if any(m in g for m in grp)), None)
+        if home is None:
+            out_groups.append(away)
+        else:
+            home.extend(m for m in away if m not in home)
+    return {"version": _SCENE_STATE_VERSION, "sceneMute": out_mute, "groups": out_groups}
+
+# Volume range — must match the library's maximum volume (7-bit wire protocol)
 VOL_MAX = 127
 
 # One wire volume step in dB. The PCM512x/TAS5756M hardware mixer is 0.5 dB per
 # register step, and the software volume curve is matched to it, so this holds
-# for every DAC in the fleet. Anything that converts a measured dB into a
+# for every supported DAC. Anything that converts a measured dB into a
 # volume value must go through this.
 VOL_DB_PER_STEP = 0.5
 
@@ -52,6 +130,30 @@ VOL_DB_PER_STEP = 0.5
 STEREO_LAYOUT_KEYS = ("stereo", "default")
 MULTI_LAYOUT_KEYS = ("5.1(side)", "default")
 
+
+
+def _createConfigTemplate(configFile: str, example: str) -> None:
+    """Write the shipped example as a first-run txConfig.yaml.
+
+    The same idea as the RX's rxConfig.last: a first start gives the user a file to
+    edit instead of an error. TX then runs on the template, so the WebUI is up and
+    its Config tab can be used to fill in the real receiver hostnames.
+
+    Args:
+        configFile: where TX looks for its configuration.
+        example: the example shipped inside the package.
+    """
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(configFile)), exist_ok=True)
+        with open(example) as src, open(configFile, "x") as dst:
+            dst.write(src.read())
+    except OSError as e:
+        print("Could not create a template at " + configFile + ": {}".format(e))
+        return
+    print("No TX configuration found - created a template: " + configFile)
+    print(" Edit 'clients' to list your receivers' hostnames, then restart TX. The")
+    print(" Web UI's Config tab (runNimRumWebUI) edits this file and the receivers' and")
+    print(" sources' config files too, and checks them before saving.")
 
 class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl):
     def __init__(
@@ -67,16 +169,20 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
 
         nimRumTxLanCtrl.nimRumTxLanCtrl.__init__(self)
 
+        # The example ships at the package root (nimRum/txConfig.yaml), one level
+        # above this module.
+        pkgDir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        example = os.path.join(pkgDir, "txConfig.yaml")
+        if not os.path.exists(configFile):
+            _createConfigTemplate(configFile, example)
         try:
             print("Reading: " + configFile)
-            cfgFile = open(configFile)
-            self.cfg = yaml.load(cfgFile, Loader=Loader)["nimRumTXConfig"]
-            cfgFile.close()
+            with open(configFile) as cfgFile:
+                self.cfg = yaml.load(cfgFile, Loader=Loader)["nimRumTXConfig"]
         except Exception as e:
             print("Failed opening TX configuration file: " + configFile)
             print("Error message:{}".format(e))
-            whereAmI = os.path.dirname(os.path.abspath(__file__))
-            print(" You can find an example here: " + whereAmI + "/txConfig.yaml")
+            print(" You can find an example here: " + example)
             quit()
 
         # startupVolume is deliberately low-but-audible: after a restart or a
@@ -85,10 +191,10 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
         self.volume = self._getTxVal("startupVolume", default=10)
 
         # printLevel — printout verbosity, same names and values as rxConfig.yaml.
-        # NOTE by default. The per-reply-queue and per-cycle status detail that
-        # flooded the journal (it held TX's journal to a short window and
-        # destroyed evidence of an earlier network outage) now sits at debug, so
-        # note carries only the low-rate 'alive' heartbeat and lifecycle lines.
+        # NOTE by default. Per-reply-queue and per-cycle status detail sits at
+        # debug, because at note it would flood the journal and rotate out older
+        # evidence; note carries only the low-rate 'alive' heartbeat and
+        # lifecycle lines.
         # Set printLevel: warn to quieten.
         self.printLevel = self._getTxVal("printLevel", default="note")
         self.latency = self._getTxVal("latency_us", default=100000)
@@ -169,8 +275,8 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
         # #### Set CODEC for audio transport ####
         CODEC_NONE = 0 # 'Empty', dummy packets are sent
         CODEC_WAVE = 1 # RAW samples, probably just ONE channel per client reasonable
-        CODEC_FLAC = 2 # Lossless, and 2 channels per client possible. NOTE: Be aware of CPU load on TX if using many channels!
-        CODEC_OPUS = 3 # Potential packet loss healing, and 2 channels per client possible. NOTE: Be aware of CPU load on TX if using many channels!
+        CODEC_FLAC = 2 # Lossless, 2 channels/client. Mind TX CPU load with many channels
+        CODEC_OPUS = 3 # Loss concealment, 2 channels/client. Mind TX CPU load
         CODEC_MAP = {"WAVE": CODEC_WAVE, "FLAC": CODEC_FLAC, "OPUS": CODEC_OPUS, "NONE": CODEC_NONE}
         codec_val = self._getTxVal("codec", default=CODEC_WAVE)
         if isinstance(codec_val, str):
@@ -181,7 +287,7 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
         # WAVE codec: only 1 channel per client
         if self.codec == CODEC_WAVE:
             for idx, layouts in enumerate(self._clientLayouts):
-                for layout_name, entry in layouts.items():
+                for entry in layouts.values():
                     if entry is None:
                         continue
                     # New format uses integer channel, not list
@@ -196,7 +302,7 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
         # Validate channel numbers are within input array bounds (0-31)
         MAX_CHANNEL_NUMBER = 31
         for idx, layouts in enumerate(self._clientLayouts):
-            for layout_name, entry in layouts.items():
+            for entry in layouts.values():
                 if entry is None:
                     continue
                 ch = entry.get("channel")
@@ -213,15 +319,16 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
                 quit()
 
         nimRumTxRemote.nimRumTxRemote.__init__(self,
-            remote=self._getTxVal("remoteModel", default="LG_AKB72915207"), 
-            up=self._getTxVal("keyUp", default="KEY_VOLUMEUP"), 
-            down=self._getTxVal("keyDown", default="KEY_VOLUMEDOWN"), 
-            mute=self._getTxVal("keyMute", default="KEY_MUTE"), 
+            remote=self._getTxVal("remoteModel", default="LG_AKB72915207"),
+            up=self._getTxVal("keyUp", default="KEY_VOLUMEUP"),
+            down=self._getTxVal("keyDown", default="KEY_VOLUMEDOWN"),
+            mute=self._getTxVal("keyMute", default="KEY_MUTE"),
             timeError=self._getTxVal("keyTimeError", default="KEY_RED")
             )
 
-        # If Remote not avaiable, then enable a "volume knob" (currently used to insert fake timing error)
-        if self.lircAvailable == False:
+        # Without a remote, the rotary encoder injects a latency offset (for
+        # testing timing error)
+        if not self.lircAvailable:
             self.nimRumRotaryEnc = nimRumRotaryEnc.nimRumRotaryEnc(callback=self.latencyErrorRotate)
 
         self.printCfg()
@@ -308,7 +415,7 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
     def latencyErrorToggle(self):
         if self.cliIdErrorInsertion == -1:
             print("cliIdErrorInsertion not set")
-            return 
+            return
 
         if self.latencyError == 0:
             self.latencyError = 100
@@ -334,7 +441,7 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
     def latencyErrorRotate(self, val, dir):
         if self.cliIdErrorInsertion == -1:
             print("cliIdErrorInsertion not set")
-            return 
+            return
 
         self.latencyError = val * 20
 
@@ -354,8 +461,8 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
 
         The layout level is read via getLevelForLayout only. cliVolStereoAdj /
         cliVolMultiAdj are snapshots of the *same* layouts.*.level fields, kept
-        for the Levels tab, so adding them here counted the layout level twice
-        (this was fixed — it made every EQ level calibration wrong).
+        for the Levels tab, so adding them here would count the layout level
+        twice and skew every level calibration.
         """
         level = self.getLevelForLayout(cliId, self.activeLayout)
         volCal = self.cliVolCal[cliId]
@@ -465,7 +572,7 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
         If all are already muted, unmute all.
         """
         any_unmuted = any(not self.scene_mute.get(cid, False) for cid in cli_ids)
-        new_state = True if any_unmuted else False
+        new_state = bool(any_unmuted)
         for cid in cli_ids:
             self.scene_mute[cid] = new_state
         self._save_scene_state()
@@ -491,35 +598,37 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
         return lat
 
     def _load_scene_state(self) -> None:
-        """Load persisted scene state (groups + scene_mute) from JSON."""
+        """Load persisted scene state (groups + scene_mute) from JSON, by client name."""
+        self._scene_saved_mute = {}
+        self._scene_saved_groups = []
         try:
             with open(self._scene_state_file, "r") as f:
                 data = json.load(f)
-            # Restore groups if valid for current client count
-            if "groups" in data:
-                all_ids = set()
-                for g in data["groups"]:
-                    all_ids.update(g)
-                if all_ids.issubset(set(self.cliIds)):
-                    self.groups = data["groups"]
-            # Restore scene_mute
-            if "sceneMute" in data:
-                for cli_id in self.cliIds:
-                    self.scene_mute[cli_id] = data["sceneMute"].get(
-                        str(cli_id), False
-                    )
+            (self.scene_mute, self.groups, self._scene_saved_mute,
+             self._scene_saved_groups, legacy) = scene_state_from_file(
+                data, list(self.cliNames))
             print("Loaded scene state from: " + self._scene_state_file)
+            if legacy:
+                # Index keys are only meaningful against the client list they were
+                # written with; read them against today's and convert at once, so a
+                # later change to the enabled set cannot reinterpret them.
+                print("Scene state was keyed by client index; converted to names: "
+                      + ", ".join(n for n, m in self._scene_saved_mute.items() if m)
+                      + " muted")
+                self._save_scene_state()
         except FileNotFoundError:
             pass
         except Exception as e:
             print("Failed loading scene state: {}".format(e))
 
     def _save_scene_state(self) -> None:
-        """Persist scene state (groups + scene_mute) to JSON."""
-        data = {
-            "groups": self.groups,
-            "sceneMute": {str(k): v for k, v in self.scene_mute.items()},
-        }
+        """Persist scene state (groups + scene_mute) to JSON, keyed by client name."""
+        data = scene_state_to_file(
+            self.scene_mute, self.groups, list(self.cliNames),
+            getattr(self, "_scene_saved_mute", {}),
+            getattr(self, "_scene_saved_groups", []))
+        self._scene_saved_mute = dict(data["sceneMute"])
+        self._scene_saved_groups = [list(g) for g in data["groups"]]
         try:
             with open(self._scene_state_file, "w") as f:
                 json.dump(data, f)

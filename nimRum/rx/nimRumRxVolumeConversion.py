@@ -28,9 +28,9 @@ Return value must match your PCM/DAC API
 *** DACs ***
 IQ Audio, Pi-DAC Zero
   dtoverlay=iqaudio-dacplus
-  hw:CARD=IQaudIODAC, volMin: 0, volMax: 207 
+  hw:CARD=IQaudIODAC, volMin: 0, volMax: 207
   -> PCM 5122 <-
-  
+
 HifiBerry DAC+ (+ADC)
   dtoverlay=hifiberry-dacplus
   hw:CARD=sndrpihifiberry, volMin: 0, volMax: 207
@@ -38,7 +38,7 @@ HifiBerry DAC+ (+ADC)
 
 Raspyplay
   dtoverlay=iqaudio-dacplus
-  hw:CARD=IQaudIODAC, volMin: 0, volMax: 207 
+  hw:CARD=IQaudIODAC, volMin: 0, volMax: 207
   -> PCM 5122 <-
 
 DM, DIY More
@@ -55,7 +55,7 @@ JustBoom Amp HAT, peak power output of 2 x 55 Watts *Note1
 
 IQ Audio, Pi-DigiAMP+, up to 2 x 35W *Note1
   dtoverlay=iqaudio-dacplus
-  hw:CARD=IQaudIODAC, volMin: 0, volMax: 207 
+  hw:CARD=IQaudIODAC, volMin: 0, volMax: 207
   20dB gain (adj. between 20/26dB)
   -> TAS 5756M <-
 
@@ -84,9 +84,7 @@ class nimRumRxVolumeConversion():
     if volIn != self.volInLast:
       self.volInLast = volIn
 
-      if self.pcmType == "PCM_5122":
-          self._pcm5122(volIn)
-      elif self.pcmType == "TAS_5756M":
+      if self.pcmType == "PCM_5122" or self.pcmType == "TAS_5756M":
           self._pcm5122(volIn)
       elif self.pcmType == "PCM5102A":
           # Have no HW volume control.
@@ -118,8 +116,9 @@ class nimRumRxVolumeConversion():
     """
     devSilent = 0
     devMin = 80
-    devMax = 207
-    devRange = devMax - devMin  # = 127, exactly 1:1 with nimRumRange
+    # Top of the range is register 207, per the docstring above. 207 - 80 = 127,
+    # exactly 1:1 with nimRumRange, which is why the mapping below is a plain
+    # addition with no scaling.
 
     self.volOut = devSilent
     if volIn > 0:
@@ -175,15 +174,14 @@ class nimRumRxVolumeConversion():
     """
     Using nimRum built in volume control, for DACs with no hardware mixer.
 
-    Pass-through: the C side (_magpipe_setSoftVolumeVal) applies the same
+    Pass-through: the receiver library applies the same
     0-127 / 0.5 dB-per-step scale as the PCM512x/TAS5756M hardware mixer, so
-    one volume step means 0.5 dB on every device in the fleet. Rescaling to
+    one volume step means 0.5 dB on every receiver. Rescaling to
     some other range here would break that — and a volCal step would then be
     worth a different number of dB per board.
 
-    Needs nimRumLib >= 1.7.0. Against an older .so this maps 127 to roughly
-    +24 dB of requested gain, which clips to unity, i.e. no usable volume
-    control. The LIB_VERSION_MIN gate is what prevents that pairing.
+    Needs a library that implements this 0.5 dB/step scale; the
+    LIB_VERSION_MIN gate ensures that.
     """
     self.volOut = volIn
     self.softVolumeEnable = 1
@@ -232,7 +230,7 @@ if __name__ == '__main__':
     return dB
 
   def swVol(volume):
-    """Model of _magpipe_setSoftVolumeVal — keep in sync with the C."""
+    """Model of the library's software volume curve — keep in sync with it."""
     if volume <= 0:
       return 0
     if volume > 127:
@@ -284,7 +282,7 @@ if __name__ == '__main__':
     print("nSft:{}({}dB) ".format(regVal_nSft[idx], dB_nSft[idx]), end='')
     print("")
 
-  figure, axis = plt.subplots(2, 1) 
+  figure, axis = plt.subplots(2, 1)
   axis[0].plot(volRange, dB_512x, 'r', label='dB_512x')
   axis[0].plot(volRange, dB_aSft, 'g', label='dB_aSft')
   axis[0].plot(volRange, dB_nSft, 'b', label='dB_nSft')

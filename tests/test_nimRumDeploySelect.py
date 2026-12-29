@@ -1,8 +1,27 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Tests for scripts/deploy.py device selection.
 
-Covers the two things that changed when the hardcoded host prefix came out:
-the SSH target must come from the IP that TX learned, and -d must select
-devices without knowing the site's naming scheme.
+Covers how the SSH target is chosen (the hostname by default, TX's learned IP
+with --by-ip), and that -d selects devices without knowing the site's naming
+scheme.
 """
 
 import os
@@ -47,9 +66,9 @@ def devices_by_ip(monkeypatch) -> list:
 class TestTargetFromRegistry:
     def test_target_is_the_hostname_by_default(self, devices):
         """SSH must be given the hostname, so ~/.ssh/config can pick the User and
-        IdentityFile. Targeting the IP instead failed on 14 of 15 real devices
-        with 'Permission denied (publickey)' and, worse, succeeded on the 15th:
-        a wire-breaking release landed on part of the fleet."""
+        IdentityFile. Targeting the IP instead typically fails with 'Permission
+        denied (publickey)' on most devices and succeeds on a few, so a
+        wire-breaking release lands on part of the fleet."""
         d = next(x for x in devices if x["hostname"] == "spkr4")
         assert d["target"] == "spkr4"
         assert d["ip"] == "192.0.2.14"
@@ -86,7 +105,7 @@ class TestFilterDevices:
         assert [d["hostname"] for d in r] == ["spkr4"]
 
     def test_numeric_token_is_not_a_substring_match(self, devices):
-        """'4' must not pull in spkr42 — the old prefix build was exact too."""
+        """'4' must not pull in spkr42."""
         r = deploy.filter_devices(devices, "4")
         assert "spkr42" not in [d["hostname"] for d in r]
 

@@ -1,4 +1,24 @@
 #!/usr/bin/env python3
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """nimRum WiFi link survey — read link speed and RSSI from every SRC/RX.
 
 Link speed is the useful early-warning metric, and it is a better one than
@@ -7,13 +27,12 @@ times the airtime per packet as one at 390 and degrades the whole fleet.
 
 It is also not available where the other WiFi stats come from. Neither
 /proc/net/wireless nor /sys/class/net/<if>/ exposes the negotiated bitrate, so
-libPrezoHalNet_linkStatsUpdate() cannot read it from a file the way it reads
-signal, quality and rx_errors. Getting it onto the wire needs netlink
-NL80211_CMD_GET_STATION.
+the RX cannot read it from a file the way it reads signal, quality and
+rx_errors. Getting it onto the wire would need netlink NL80211_CMD_GET_STATION.
 
 This module takes the other route: ask wpa_supplicant over SSH, on demand.
-It is deliberately *not* continuous — a repeating fan-out to sixteen devices
-costs real CPU on a Pi Zero 2W. Nothing here runs in the audio path; it is a
+It is deliberately *not* continuous — a repeating SSH fan-out to every device
+costs real CPU on small boards. Nothing here runs in the audio path; it is a
 short-lived process on the device, triggered by hand.
 
 Can be used as:
@@ -31,22 +50,22 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, List, Optional
 
-from nimRum.common.nimRumSSH import get_registry, resolve_target, get_ssh_opts
+from nimRum.common.nimRumSSH import get_registry, get_ssh_opts, resolve_target
 
 logger = logging.getLogger(__name__)
 
 # wpa_cli is in /usr/sbin, which is not on the pi user's PATH — 'command -v
 # wpa_cli' finds nothing. Always use an absolute path, and try both locations
-# since Armbian and Raspberry Pi OS do not agree.
+# since distributions do not agree.
 _WPA_CLI_PATHS = ("/usr/sbin/wpa_cli", "/sbin/wpa_cli")
 
 # Default interface. RX resolves its own NIC from rxConfig, but signal_poll
-# needs to be told, and every device in the fleet uses wlan0.
+# needs to be told, and wlan0 is the Raspberry Pi OS default.
 DEFAULT_INTERFACE = "wlan0"
 
 # Below this the client is costing the fleet real airtime. Not used as a hard
-# threshold: the OPis (UWE5622, 1x1) are legitimately 5-10x slower than the
-# RPis, so an absolute limit paints them permanently red. Callers should prefer
+# threshold: single-stream (1x1) radios are legitimately 5-10x slower than
+# 2x2 ones, so an absolute limit paints them permanently red. Callers should prefer
 # link_speed_ratio against the fleet median.
 SLOW_LINK_MBPS = 50
 
@@ -73,9 +92,9 @@ def _build_remote_command(interface: str, samples: int,
     """Build the shell command run on the device.
 
     Resolves wpa_cli once, then polls in a loop. The path resolution must not
-    be inside the loop: an earlier version ended the probe with 'exit $?',
-    which terminated the whole remote shell after the first poll, so every run
-    silently collected exactly one sample and reported a spread of 1.00.
+    be inside the loop: ending the probe with 'exit $?' there would terminate
+    the whole remote shell after the first poll, so every run would silently
+    collect exactly one sample and report a spread of 1.00.
 
     Args:
         interface: Wireless interface name.
@@ -103,7 +122,7 @@ def _build_remote_command(interface: str, samples: int,
 def parse_signal_poll(output: str) -> Dict:
     """Parse the KEY=VALUE block that wpa_cli signal_poll prints.
 
-    Fields vary by driver. The UWE5622 reports neither WIDTH nor
+    Fields vary by driver. Some report neither WIDTH nor
     CENTER_FRQ1, so those are absent rather than zero and must stay absent.
 
     FREQUENCY is the client's 20 MHz channel and CENTER_FRQ1 is the centre of
@@ -155,21 +174,21 @@ def annotate_channel_consensus(results: List[Dict]) -> List[Dict]:
 
     Every device associates with the same AP, so the fleet is its own
     reference. That is a better test than checking each device against its own
-    CENTER_FRQ1, for two reasons found in the field:
+    CENTER_FRQ1, for two reasons:
 
-    - Drivers that omit CENTER_FRQ1 and WIDTH (UWE5622) escaped a
-      per-device check entirely, so several devices reporting a wrong frequency
-      showed nothing while one device reporting the same wrong frequency was
+    - Drivers that omit CENTER_FRQ1 and WIDTH escape a per-device check
+      entirely, so several devices reporting a wrong frequency would show
+      nothing while one device reporting the same wrong frequency would be
       flagged.
     - FREQUENCY and CENTER_FRQ1 differing is *normal* on a wide channel:
       FREQUENCY is the client's 20 MHz channel, CENTER_FRQ1 the block centre.
 
-    A worked example: the AP sat on an 80 MHz block centred at 5530 (channels
-    100-112), most receivers reported FREQUENCY=5540 correctly, and the rest
-    reported 5180 — channel 36, a different band segment. All of them were
-    associated and carrying audio, so 5180 was a stale driver field rather than
-    a real channel. Hence the wording: this says the *report* is untrustworthy,
-    not that the link is broken.
+    For example, with the AP on an 80 MHz block centred at 5530 (channels
+    100-112), receivers should report FREQUENCY=5540. A receiver that reports
+    5180 (channel 36, a different band segment) while still associated and
+    carrying audio has a stale driver field, not a real channel. Hence the
+    wording: this says the *report* is untrustworthy, not that the link is
+    broken.
 
     Args:
         results: List of dicts from collect_link_stats().
@@ -201,11 +220,11 @@ def annotate_channel_consensus(results: List[Dict]) -> List[Dict]:
 def _short_ssh_error(stderr: str, returncode: int) -> str:
     """Reduce an SSH failure to one actionable line.
 
-    Raw stderr went straight into the 'error' field, which is rendered as a single
-    row in the Network tab. A changed host key produces fourteen lines of banner
+    The 'error' field is rendered as a single row in the Network tab, so raw
+    stderr does not fit there. A changed host key produces fourteen lines of banner
     ("REMOTE HOST IDENTIFICATION HAS CHANGED", "SOMEONE IS DOING SOMETHING NASTY",
-    a fingerprint, a remove-with command), so the row became an unreadable wall and
-    the actual cause was buried in it. Classify the cases we know and truncate the
+    a fingerprint, a remove-with command), which would make the row an unreadable
+    wall with the actual cause buried in it. Classify the cases we know and truncate the
     rest.
 
     Note the host-key case is not a device fault at all: the survey runs on TX as
@@ -251,8 +270,8 @@ def collect_link_stats(hostname: str, interface: str = DEFAULT_INTERFACE,
     - Within a run, rate adaptation steps between MCS rates. A steady receiver
       returns near-identical samples while others wander over a range within a
       single run. A link that does not sit still is worth a look.
-    - Across runs, it drifts further, a receiver's reported speed moving over a
-      wide range within half an hour.
+    - Across runs it can drift further, a receiver's reported speed moving over
+      a wide range within tens of minutes.
 
     So this returns min, max and spread alongside the median, and the caller is
     expected to show the range. Re-running and getting a different answer is
@@ -333,8 +352,8 @@ def collect_link_stats(hostname: str, interface: str = DEFAULT_INTERFACE,
 def annotate_relative(results: List[Dict]) -> List[Dict]:
     """Add fleet-relative link speed judgement to each result.
 
-    An absolute threshold is wrong here: the four OPis run 5-10x slower than
-    the RPis by hardware, so a fixed limit marks them bad forever. The median
+    An absolute threshold is wrong here: single-stream (1x1) radios run 5-10x
+    slower than 2x2 ones by hardware, so a fixed limit marks them bad forever. The median
     of what is actually associated is the fairer reference.
 
     Args:

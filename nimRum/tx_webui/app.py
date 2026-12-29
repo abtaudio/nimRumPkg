@@ -1,4 +1,24 @@
 #!/usr/bin/env python3
+
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """nimRumWebUI — Flask app creation, shared state, helpers, and core routes.
 
 This module is the backbone of the nimRum WebUI. It creates the Flask app,
@@ -6,14 +26,16 @@ manages shared state (status cache, device registry), provides helper
 functions for TX communication, and registers all route blueprints.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os
 import socket
-import time
 import threading
+import time
 
-from flask import Flask, send_from_directory, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 _PKG_DIR = os.path.dirname(_DIR)
@@ -81,7 +103,7 @@ TX_TIMEOUT: float = 1.0
 # LanCtrl) becomes visible in the WebUI: the browser polls /api/status once per
 # second, but it only ever sees whatever this cache last fetched. UI-initiated
 # commands bypass it, because POST /api/status writes the response into the cache
-# directly — which is why a click felt instant while the remote did not.
+# directly, so a click shows at once while a remote change waits for the next poll.
 # The fetch is a local UDP round-trip to TX, so polling this often is cheap.
 STATUS_POLL_INTERVAL_S: float = 0.5
 
@@ -97,7 +119,14 @@ _status_lock = threading.Lock()
 
 # Device registry — single source of truth for device IPs, SSH users, roles
 from nimRum.tx_fleet.device_registry import DeviceRegistry
+
 _device_registry = DeviceRegistry()
+
+# Day-long per-receiver latency history behind "Min possible latency". Fed from
+# the updater thread below, so it records whether or not a browser is open.
+from nimRum.tx_webui.latency_history import LatencyHistory
+
+_latency_history = LatencyHistory()
 
 
 def _get_tx_status() -> dict | None:
@@ -132,6 +161,16 @@ def _send_tx_command(cmd_dict: dict) -> dict | None:
         return None
 
 
+def _attach_latency_history(st: dict, summary: dict) -> None:
+    """Put the 1 h / 24 h windows on each client and the fleet limit on top."""
+    per = summary["clients"]
+    for c in st.get("clients", []):
+        h = per.get(c.get("name"))
+        if h is not None:
+            c["latencyHistory"] = h
+    st["fleetLatency"] = summary["fleet"]
+
+
 def _status_updater() -> None:
     """Refresh the TX status cache in the background.
 
@@ -142,6 +181,9 @@ def _status_updater() -> None:
     _save_counter = 0
     while True:
         st = _get_tx_status()
+        if st is not None:
+            _latency_history.observe(st)
+            _attach_latency_history(st, _latency_history.summary())
         with _status_lock:
             _status_cache.clear()
             if st is not None:
@@ -290,7 +332,7 @@ def api_devices():
 def api_groups_get():
     """Return current groups from TX status."""
     with _status_lock:
-        groups = _status_cache.get("groups", None)
+        groups = _status_cache.get("groups")
     if groups is not None:
         return jsonify({"groups": groups})
     return jsonify({"groups": None})
@@ -310,17 +352,19 @@ def api_groups_store():
 # Register Blueprints
 # ---------------------------------------------------------------------------
 
-from nimRum.tx_webui.routes_levels import levels_bp
-from nimRum.tx_webui.routes_channelmap import channelmap_bp
 from nimRum.tx_webui.routes_calibration import calibration_bp
-from nimRum.tx_webui.routes_system import system_bp
+from nimRum.tx_webui.routes_channelmap import channelmap_bp
+from nimRum.tx_webui.routes_firmware import firmware_bp
+from nimRum.tx_webui.routes_levels import levels_bp
 from nimRum.tx_webui.routes_network import network_bp
+from nimRum.tx_webui.routes_system import system_bp
 
 app.register_blueprint(levels_bp)
 app.register_blueprint(channelmap_bp)
 app.register_blueprint(calibration_bp)
 app.register_blueprint(system_bp)
 app.register_blueprint(network_bp)
+app.register_blueprint(firmware_bp)
 
 
 # ---------------------------------------------------------------------------

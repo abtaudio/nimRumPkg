@@ -29,15 +29,15 @@
 #   - RPi armv7l (older Raspbian): gpiozero, active-high.
 #     BCM pins: R=12, G=13, B=26.
 #
-#   - Allwinner-based boards (aarch64): wiringOP-Python, INPUT/OUTPUT switching.
+#   - Other aarch64 boards: a wiringpi-compatible binding, INPUT/OUTPUT switching.
 #     Common-anode: OUTPUT+LOW = on, INPUT = off.
 #     WPI pins: R=24, G=26, B=25.
 
-import os
 import mmap
+import os
 import struct
 
-from nimRum.common.nimRumCheckHW import nimRumCheckHW, BOARD_RPI, BOARD_OPI
+from nimRum.common.nimRumCheckHW import nimRumCheckHW
 
 # BCM2835/2836/2837 GPIO register constants
 _GPIO_LEN = 0xB4
@@ -154,7 +154,7 @@ class nimRumPyLed:
             self._init_direct_rpi()
 
         elif hw.is_opi:
-            # Orange Pi: wiringOP-Python, common-anode (OUTPUT+LOW = on)
+            # wiringpi-compatible binding, common-anode (OUTPUT+LOW = on)
             self._wpi_pins = (24, 26, 25)  # R, G, B in WPI numbering
             self._pins = self._wpi_pins
             self._init_wiringop()

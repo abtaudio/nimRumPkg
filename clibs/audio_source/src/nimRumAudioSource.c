@@ -75,6 +75,14 @@ typedef nim_rum_audio_source_pkt_header_t pkt_header_t;
 
 #define MAX_PKT_SIZE (sizeof(pkt_header_t) + MAX_CHANNELS * FRAMES_PER_PKT * 4)
 
+/* How often the source pings TX. The ping is also how the source LEARNS it has
+ * been deselected: g_streaming is only cleared when a reply carries
+ * REPLY_STOP_STREAM, so this interval is the worst-case lag between the user
+ * switching source and this device knowing about it (and its status LED showing
+ * it). Each ping is a single small datagram, so 5 s costs 0.2 pkt/s per source
+ * and bounds the lag at ~6 s including the LED's own 1 s poll. */
+#define PING_INTERVAL_US 5000000ULL
+
 // ******************
 // ***** STATE  *****
 // ******************
@@ -367,7 +375,7 @@ static void *capture_send_thread(void *arg) {
   int wasStreaming = 1;
 
   // Send initial ping immediately
-  lastPingTime_us = get_monotonic_us() - 30000000ULL;
+  lastPingTime_us = get_monotonic_us() - PING_INTERVAL_US;
 
   printf("nimRumAudioSource: running (id=%d target=%s:%d mode=%d)\n",
          g_sourceId, g_targetHost[0] ? g_targetHost : "auto",
@@ -375,10 +383,10 @@ static void *capture_send_thread(void *arg) {
 
   while (g_running) {
 
-    // --- SRC Ping: send every 30s, or immediately on button request ---
+    // --- SRC Ping: every PING_INTERVAL_US, or immediately on button request ---
     uint64_t nowPing = get_monotonic_us();
     uint8_t pendingFlags = g_pendingPingFlags;
-    if (pendingFlags != 0 || (nowPing - lastPingTime_us) >= 30000000ULL) {
+    if (pendingFlags != 0 || (nowPing - lastPingTime_us) >= PING_INTERVAL_US) {
       lastPingTime_us = nowPing;
       g_pendingPingFlags = 0;
       _link_stats_update(nowPing);
@@ -551,7 +559,7 @@ static void *capture_send_thread(void *arg) {
     // Apply volume
     apply_volume(data, activeChannels, FRAMES_PER_PKT, g_volumeGain);
 
-    // Build packet (v2: slim header, identification moved to ping)
+    // Build packet (slim header; identification travels in the ping)
     hdr->version = PROTOCOL_VERSION;
     hdr->sourceId = g_sourceId;
     hdr->numOfCh = (uint8_t)activeChannels;
@@ -651,7 +659,8 @@ int nimRumAudioSource_start(const char *sourceName,
   memset(&g_txAddr, 0, sizeof(g_txAddr));
   g_volumeGain = 1.0f;
 
-  // If targetHost was explicitly set, start streaming immediately (legacy compat)
+  // If targetHost was explicitly set, start streaming immediately, without
+  // waiting for a TX reply
   if (g_targetHost[0] != '\0') {
     g_streaming = 1;
     g_txDiscovered = 1;

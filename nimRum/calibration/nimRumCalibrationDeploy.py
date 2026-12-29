@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Deploy calibration level results to txConfig.yaml.
 
 Reads the existing txConfig.yaml and updates volCal per client based on
@@ -9,14 +28,14 @@ and taste and is deliberately not touched here — a 5.1 LFE boost belongs there
 not in calibration.
 
 volCal is stored in **wire volume steps**, not dB. One step is
-VOL_DB_PER_STEP dB on every DAC in the fleet, so the dB the measurement
-produces must be converted before it is written.
+VOL_DB_PER_STEP dB on every receiver, so the dB the measurement produces
+must be converted before it is written.
 """
 
 import logging
 import os
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import yaml
 
@@ -74,8 +93,7 @@ def compute_vol_adjustments(
 
     The reference is taken from full-range speakers only. A band-limited
     speaker (subwoofer) is measured in a different band, so letting it into
-    the reference average drags every other speaker's volCal with it — that
-    is what produced the "-10 on fronts" artefact.
+    the reference average drags every other speaker's volCal with it.
 
     Note that comparing a subwoofer's 30-100 Hz level against a main's
     200-8000 Hz level is a *convention*, not a physical equality. It puts the
@@ -183,8 +201,7 @@ def compute_vol_adjustments_detailed(
                 "placement rather than trusting this value.",
                 name, adj_db, max_adjustment if adj_db > 0 else -max_adjustment)
         adj_db = max(-max_adjustment, min(max_adjustment, adj_db))
-        # dB -> wire volume steps. Writing the dB value straight into volCal
-        # applied only half the correction (since fixed).
+        # dB -> wire volume steps; volCal is stored in steps, not dB.
         adjustments[name] = int(round(adj_db / VOL_DB_PER_STEP))
 
     info["clamped"] = sorted(info["clamped"])
@@ -224,8 +241,9 @@ def deploy_levels_to_tx_config(
 
     # Parse YAML to find client names and their order
     try:
-        parsed = yaml.safe_load(content)
-        clients = parsed.get("nimRumTXConfig", {}).get("clients", [])
+        # Parsed only to validate: the edit below is line-based, so the parse
+        # tree is deliberately unused and only its failure matters.
+        yaml.safe_load(content)
     except Exception as e:
         return {"error": f"Failed to parse txConfig.yaml: {e}"}
 
@@ -237,7 +255,7 @@ def deploy_levels_to_tx_config(
     vol_found_for_client = False
     last_field_idx = -1  # Track where to insert if volCal is missing
 
-    for i, line in enumerate(lines):
+    for line in lines:
         # Detect client name lines (e.g. "    - name: speaker1" or "      name: speaker1")
         name_match = re.match(r'^[\s-]+name:\s*(\S+)', line)
         if name_match:
@@ -286,7 +304,7 @@ def deploy_levels_to_tx_config(
                     meas = measured_levels[current_client]
                     comment = f" # cal: measured {meas:+.1f} dB"
                 else:
-                    comment = f" # cal: auto-leveled"
+                    comment = " # cal: auto-leveled"
             line = f"{indent}volCal: {new_val}{comment}"
             current_client_indent = indent  # Use same indent for future inserts
 

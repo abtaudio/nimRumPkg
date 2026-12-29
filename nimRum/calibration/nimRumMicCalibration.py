@@ -1,3 +1,22 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Microphone calibration file parser.
 
 Parses UMIK-1 / miniDSP calibration files (frequency/dB correction pairs)
@@ -5,7 +24,7 @@ and applies the correction to a measured transfer function.
 """
 
 import logging
-from typing import Optional, Tuple
+from typing import Tuple
 
 import numpy as np
 
@@ -66,15 +85,17 @@ def apply_mic_correction(
 ) -> np.ndarray:
     """Apply microphone calibration correction to a measured magnitude response.
 
-    Interpolates the mic correction curve onto the measurement frequency
-    grid and adds it to the measured magnitude (compensating for the
-    mic's non-flat response).
+    Interpolates the mic calibration curve onto the measurement frequency
+    grid and subtracts it from the measured magnitude. A miniDSP/UMIK file,
+    like any REW calibration file, lists the microphone's own response, so a
+    mic that reads 2 dB hot at 10 kHz has +2 there and the true level is
+    2 dB lower.
 
     Args:
         freqs: Frequency array of the measurement (Hz).
         magnitude_db: Measured magnitude in dB.
         mic_freqs: Mic calibration frequency array (Hz).
-        mic_correction_db: Mic calibration correction in dB.
+        mic_correction_db: Mic response from the calibration file, in dB.
 
     Returns:
         Corrected magnitude_db array (same shape as input).
@@ -89,4 +110,4 @@ def apply_mic_correction(
         right=mic_correction_db[-1],
     )
 
-    return magnitude_db + correction
+    return magnitude_db - correction

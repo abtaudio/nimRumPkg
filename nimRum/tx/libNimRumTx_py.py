@@ -1,16 +1,34 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """ctypes wrapper for libNimRumTx and nimRumAudioSourceRx.
 
 Loads libNimRumTx_ct.so (a plain C shared library with no Python dependency)
-and exposes the same module-level functions as the old libNimRumTx_py.so
-Python C extension. This allows the .so to work across Python versions
+and exposes it as module-level Python functions. Going through ctypes rather
+than a compiled extension lets the same .so work across Python versions
 without recompilation.
 """
 
 import ctypes
 import ctypes.util
-import os
 import pathlib
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Sequence, Tuple
 
 # ---------------------------------------------------------------------------
 # Load shared library
@@ -48,7 +66,7 @@ _MAX_CLIENTS = 32
 
 
 # ---------------------------------------------------------------------------
-# Status struct (mirrors lib_nimrum_tx_status_t in C)
+# Status struct (mirrors the library's TX status struct)
 # ---------------------------------------------------------------------------
 class _LibNimRumTxStatus(ctypes.Structure):
     _fields_ = [
@@ -60,10 +78,10 @@ class _LibNimRumTxStatus(ctypes.Structure):
         ("cli_nq_jitter_max", _c_uint16 * _MAX_CLIENTS),
         ("cli_nq_loss_permille", _c_uint16 * _MAX_CLIENTS),
         ("cli_nq_burst_ms", _c_uint16 * _MAX_CLIENTS),
-        ("_reserved_08", _c_uint8 * _MAX_CLIENTS),
+        ("_reserved_07", _c_uint8 * _MAX_CLIENTS),
         ("cli_nq_rec_latency", _c_uint16 * _MAX_CLIENTS),
-        ("_reserved_17", _c_int * _MAX_CLIENTS),
-        ("_reserved_18", _c_int * _MAX_CLIENTS),
+        ("_reserved_15", _c_int * _MAX_CLIENTS),
+        ("_reserved_16", _c_int * _MAX_CLIENTS),
         ("cli_wifi_signal_dbm", _c_int8 * _MAX_CLIENTS),
         ("cli_wifi_link_quality", _c_uint8 * _MAX_CLIENTS),
         ("cli_wifi_tx_retries", _c_uint16 * _MAX_CLIENTS),
@@ -75,27 +93,28 @@ class _LibNimRumTxStatus(ctypes.Structure):
         ("cli_avg_tta_us", _c_int16 * _MAX_CLIENTS),
         ("cli_co_stable", _c_uint8 * _MAX_CLIENTS),
         ("cli_co_filters_full", _c_uint8 * _MAX_CLIENTS),
-        # Accumulated totals — see libNimRumTx.h. Order and width must match the C
-        # struct exactly; libNimRumTxGetStatus writes into a buffer allocated here.
-        ("_reserved_13", _c_uint32 * _MAX_CLIENTS),
-        ("_reserved_15", _c_uint32 * _MAX_CLIENTS),
-        ("_reserved_10", _c_uint32 * _MAX_CLIENTS),
-        ("_reserved_04", _c_uint8 * _MAX_CLIENTS),
-        ("_reserved_05", _c_uint16 * _MAX_CLIENTS),
-        ("_reserved_06", _c_int16 * _MAX_CLIENTS),
-        ("_reserved_12", _c_uint16 * _MAX_CLIENTS),
+        # Accumulated totals. Order and width must match the C struct exactly;
+        # the library writes into a buffer allocated here.
+        ("_reserved_12", _c_uint32 * _MAX_CLIENTS),
+        ("_reserved_14", _c_uint32 * _MAX_CLIENTS),
+        ("_reserved_09", _c_uint32 * _MAX_CLIENTS),
+        ("cli_init_generation", _c_uint8 * _MAX_CLIENTS),
+        ("_reserved_04", _c_uint16 * _MAX_CLIENTS),
+        ("_reserved_05", _c_int16 * _MAX_CLIENTS),
+        ("_reserved_11", _c_uint16 * _MAX_CLIENTS),
         ("cli_rx_missed_pkts", _c_uint32 * _MAX_CLIENTS),
         ("_reserved_03", _c_int16 * _MAX_CLIENTS),
         ("_reserved_02", _c_uint16 * _MAX_CLIENTS),
-        ("_reserved_14", _c_int16 * _MAX_CLIENTS),
+        ("_reserved_13", _c_int16 * _MAX_CLIENTS),
         ("_reserved_00", ctypes.c_int64 * _MAX_CLIENTS),
         ("_reserved_01", _c_uint8 * _MAX_CLIENTS),
         ("cli_alsa_buffer_ms", _c_uint8 * _MAX_CLIENTS),
-        ("_reserved_16", _c_uint16 * _MAX_CLIENTS),
+        ("cli_silence_thr_ms", _c_uint8 * _MAX_CLIENTS),
+        ("cli_rx_loop_max_us", _c_uint16 * _MAX_CLIENTS),
         ("cli_cpu_load_percent", _c_uint8 * _MAX_CLIENTS),
-        ("_reserved_07", _c_uint16 * _MAX_CLIENTS),
-        ("_reserved_11", _c_uint32 * _MAX_CLIENTS),
-        ("_reserved_09", _c_uint32 * _MAX_CLIENTS),
+        ("_reserved_06", _c_uint16 * _MAX_CLIENTS),
+        ("_reserved_10", _c_uint32 * _MAX_CLIENTS),
+        ("_reserved_08", _c_uint32 * _MAX_CLIENTS),
         ("cli_ip_addr", (ctypes.c_char * 16) * _MAX_CLIENTS),
         ("src_fifo_count", _c_int),
         ("src_overflow_count", _c_int),
@@ -114,20 +133,23 @@ class _LibNimRumTxStatus(ctypes.Structure):
         ("seen_lib_version_patch", _c_uint8 * 32),
         ("seen_version_mismatch", _c_uint8 * 32),
         ("seen_last_seen_ns", (ctypes.c_int64) * 32),
-        # Leading indicators, nimRumLib 2.0.0. MUST stay in the same order and
-        # with the same types as lib_nimrum_tx_status_t in libNimRumTx.h: this
-        # struct is allocated here and passed as an out-parameter, so a mismatch
-        # is a buffer overflow, not a misread. LIB_VERSION_MIN guards the pairing.
+        # Leading indicators (library 2.0.0+). MUST stay in the same order and
+        # with the same types as the C status struct: this struct is allocated
+        # here and passed as an out-parameter, so a mismatch is a buffer overflow,
+        # not a misread. LIB_VERSION_MIN guards the pairing.
         ("cli_min_dly_frames", _c_int16 * _MAX_CLIENTS),
-        ("cli_xfer_pad_cnt", _c_uint32 * _MAX_CLIENTS),
-        ("cli_xfer_pad_frames", _c_uint32 * _MAX_CLIENTS),
+        ("cli_add_cnt", _c_uint32 * _MAX_CLIENTS),
+        ("cli_add_frames", _c_uint32 * _MAX_CLIENTS),
+        ("cli_rem_cnt", _c_uint32 * _MAX_CLIENTS),
+        ("cli_rem_frames", _c_uint32 * _MAX_CLIENTS),
         ("cli_halted_fill_cnt", _c_uint32 * _MAX_CLIENTS),
         ("cli_halted_fill_frames", _c_uint32 * _MAX_CLIENTS),
-        # Last in the C struct too. 1 = internal build, 0 = public build with the
-        # internal-only per-client fields zeroed. See
-        # nimRumLib/inc/libNimRumPublicBuild.h - one switch controls the data and
-        # the UI together so they cannot disagree.
+        # Last in the C struct too. 1 = the library reports full diagnostics, 0 = it
+        # leaves the developer-only per-client fields at zero.
         ("full_diagnostics", _c_uint8),
+        # Appended after full_diagnostics to match the C struct exactly, where it is
+        # deliberately NOT beside the other seen_* arrays: those offsets must not move.
+        ("seen_update_methods", _c_uint8 * 32),
     ]
 
 
@@ -162,6 +184,8 @@ _lib.ct_libNimRumTxSetChannel.restype = None
 
 _lib.ct_libNimRumTxSetLatency.argtypes = [_c_int, _c_int]
 _lib.ct_libNimRumTxSetLatency.restype = None
+_lib.ct_libNimRumTxSetClientCommand.argtypes = [_c_int, _c_int, _c_int]
+_lib.ct_libNimRumTxSetClientCommand.restype = None
 
 _lib.ct_libNimRumTxLogs.argtypes = [_c_int]
 _lib.ct_libNimRumTxLogs.restype = None
@@ -225,7 +249,7 @@ _lib.ct_libNimRumGetVersion.restype = _c_char_p
 
 
 # ---------------------------------------------------------------------------
-# Public Python API — matches the old libNimRumTx_py C extension exactly
+# Public Python API
 # ---------------------------------------------------------------------------
 
 def c_libNimRumTxInit(myId: int, clientNames: Sequence[str]) -> int:
@@ -295,6 +319,35 @@ def c_libNimRumTxSetLatency(clientIdx: int, latency_us: int) -> None:
     _lib.ct_libNimRumTxSetLatency(clientIdx, latency_us)
 
 
+# Command values for c_libNimRumTxSetClientCommand, as defined by the library.
+SRV_CMD_NONE = 0x00
+SRV_CMD_IMAGE_PULL = 0xA5
+
+# How many packets a command is repeated on. TX sends ~125 packets/s per client,
+# so this is about a second of retries - enough for UDP loss, and the receiver
+# treats a command as idempotent.
+SRV_CMD_DEFAULT_REPEATS = 125
+
+
+def c_libNimRumTxSetClientCommand(
+    clientIdx: int,
+    cmd: int,
+    repeats: int = SRV_CMD_DEFAULT_REPEATS,
+) -> None:
+    """Queue a command for one client, sent in the encrypted server header.
+
+    The command is carried unicast to that client inside the AES-CTR encrypted
+    header, so it is both addressed and authenticated by the fleet key. A client
+    whose firmware does not implement the command ignores it.
+
+    Args:
+        clientIdx: Client index, as used by the other per-client setters.
+        cmd: One of the SRV_CMD_* values.
+        repeats: Packets to repeat it on. 0 cancels a pending command.
+    """
+    _lib.ct_libNimRumTxSetClientCommand(clientIdx, cmd, repeats)
+
+
 def c_nimRumAudioSourceRx_getFifoLatencyUs() -> int:
     """Return the latency the source FIFO adds, in microseconds.
 
@@ -358,14 +411,14 @@ def c_libNimRumTx_resetCounters() -> None:
     """Zero the accumulating per-client damage counters.
 
     Only the fields TX sums rather than mirrors: missed packets, starve, xrun and the
-    two silence paths. Everything else is mirrored from the RX and would reappear on
-    the next reply, so resetting it would be a lie that lasts 8 ms.
+    two output-shortfall paths. Everything else is mirrored from the RX and would
+    reappear on the next reply, so resetting it would be wrong within milliseconds.
     """
     _lib.ct_libNimRumTx_resetCounters()
 
 
 def c_libNimRumTxGetStatus() -> dict:
-    """Get TX status as a dict matching the old C extension output."""
+    """Get TX status as a dict."""
     st = _LibNimRumTxStatus()
     _lib.ct_libNimRumTxGetStatus(ctypes.byref(st))
 
@@ -393,12 +446,17 @@ def c_libNimRumTxGetStatus() -> dict:
             # Leading indicator: running min output buffer fill, -1 = not reported
             "minDlyFrames": int(st.cli_min_dly_frames[i]),
             # The two paths that emit silence, as cumulative totals
-            "xferPadCnt": int(st.cli_xfer_pad_cnt[i]),
-            "xferPadFrames": int(st.cli_xfer_pad_frames[i]),
+            "addCnt": int(st.cli_add_cnt[i]),
+            "addFrames": int(st.cli_add_frames[i]),
+            "remCnt": int(st.cli_rem_cnt[i]),
+            "remFrames": int(st.cli_rem_frames[i]),
             "haltedFillCnt": int(st.cli_halted_fill_cnt[i]),
             "haltedFillFrames": int(st.cli_halted_fill_frames[i]),
+            "initGeneration": int(st.cli_init_generation[i]),
             "rxMissedPkts": int(st.cli_rx_missed_pkts[i]),
             "alsaBufferMs": int(st.cli_alsa_buffer_ms[i]),
+            "silenceThrMs": int(st.cli_silence_thr_ms[i]),
+            "rxLoopMaxUs": int(st.cli_rx_loop_max_us[i]),
             "cpuLoad": float(st.cli_cpu_load_percent[i]) / 100.0,
             "ipAddr": bytes(st.cli_ip_addr[i]).split(b"\x00", 1)[0].decode("utf-8", errors="replace"),
         }
@@ -410,9 +468,7 @@ def c_libNimRumTxGetStatus() -> dict:
         "clients": clients,
         "srcFifoCount": st.src_fifo_count,
         "srcOverflowCount": st.src_overflow_count,
-        # Lets the WebUI hide the internal-only rows in a public build rather than
-        # rendering them as zeros. One C define drives both - see
-        # nimRumLib/inc/libNimRumPublicBuild.h.
+        # Lets the WebUI hide the developer-only rows rather than show them as zeros.
         "fullDiagnostics": bool(st.full_diagnostics),
         "srcFifoLatencyUs": st.src_fifo_latency_us,
         "srcUnderrunCount": st.src_underrun_count,
@@ -430,6 +486,7 @@ def c_libNimRumTxGetStatus() -> dict:
             "isConfigured": int(st.seen_is_configured[i]),
             "libVersion": f"{st.seen_lib_version_major[i]}.{st.seen_lib_version_minor[i]}.{st.seen_lib_version_patch[i]}",
             "versionMismatch": int(st.seen_version_mismatch[i]),
+            "updateMethods": int(st.seen_update_methods[i]),
             "lastSeenNs": int(st.seen_last_seen_ns[i]),
         }
         seen_devices.append(dev)

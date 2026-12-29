@@ -6,9 +6,6 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fPIC -Wno-unused-result -Wsign-compare")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fstack-protector -Wformat -Werror=format-security")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wunused -Wextra -Werror -pedantic -Wall")
 
-# Platform defines
-add_definitions(-DLIB_PREZO_LINUX)
-
 # Read nimRumPkg version from VERSION file
 file(READ "${CMAKE_SOURCE_DIR}/../../VERSION" _PKG_VERSION_RAW)
 string(STRIP "${_PKG_VERSION_RAW}" _PKG_VERSION)

@@ -1,3 +1,24 @@
+/******************************************************************************
+ * Copyright (C) 2021-2026 AbtAudio AB
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * As a special exception, you may link this program with the nimRumLib
+ * shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+ * AbtAudio AB without those libraries being subject to the GPL-3.0.
+ ******************************************************************************/
+
 (function() {
     'use strict';
 
@@ -11,7 +32,6 @@
                              // written when Save to config is pressed
     var clients = [];    // from /api/status
     var groups = [];     // from /api/status
-    var levelsData = {}; // from /api/levels
     var clientLevels = {}; // cliId -> {volStereoAdj, volMultiAdj, volCal, calRef}
 
     // The main volume can also be changed by the IR remote, LanCtrl or the
@@ -48,7 +68,7 @@
 
         var min = vals[0];
         var mixed = false;
-        for (var i = 1; i < vals.length; i++) {
+        for (i = 1; i < vals.length; i++) {
             if (vals[i] < min) min = vals[i];
             if (vals[i] !== vals[0]) mixed = true;
         }
@@ -108,7 +128,6 @@
             groups = status.groups || [];
             mainVolume = levels.mainVolume || 0;
             startupVolume = levels.startupVolume || 0;
-            levelsData = levels;
 
             // Build clientLevels map
             var perClient = levels.clients || [];
@@ -259,7 +278,7 @@
         var mainSlider = document.getElementById('main-vol-slider');
         if (mainSlider) {
             mainSlider.addEventListener('input', function() {
-                mainVolume = parseInt(this.value);
+                mainVolume = parseInt(this.value, 10);
                 volLocalUntil = Date.now() + VOL_LOCAL_GRACE_MS;
                 document.getElementById('main-vol-val').textContent = mainVolume;
                 document.getElementById('main-vol-db').textContent = mainVolToDb(mainVolume);
@@ -275,7 +294,7 @@
         var startupSlider = document.getElementById('startup-vol-slider');
         if (startupSlider) {
             startupSlider.addEventListener('input', function() {
-                startupVolume = parseInt(this.value);
+                startupVolume = parseInt(this.value, 10);
                 document.getElementById('startup-vol-val').textContent = startupVolume;
                 document.getElementById('startup-vol-db').textContent =
                     mainVolToDb(startupVolume);
@@ -297,8 +316,8 @@
         var stereoSliders = document.querySelectorAll('.group-stereo-slider');
         for (var i = 0; i < stereoSliders.length; i++) {
             stereoSliders[i].addEventListener('input', function() {
-                var gi = parseInt(this.getAttribute('data-group'));
-                var val = parseInt(this.value);
+                var gi = parseInt(this.getAttribute('data-group'), 10);
+                var val = parseInt(this.value, 10);
                 var row = this.parentElement;
                 row.querySelector('.group-stereo-val').textContent = val;
                 row.querySelector('.group-stereo-db').textContent = adjToDb(val);
@@ -318,10 +337,10 @@
 
         // Group multi sliders
         var multiSliders = document.querySelectorAll('.group-multi-slider');
-        for (var i = 0; i < multiSliders.length; i++) {
+        for (i = 0; i < multiSliders.length; i++) {
             multiSliders[i].addEventListener('input', function() {
-                var gi = parseInt(this.getAttribute('data-group'));
-                var val = parseInt(this.value);
+                var gi = parseInt(this.getAttribute('data-group'), 10);
+                var val = parseInt(this.value, 10);
                 var row = this.parentElement;
                 row.querySelector('.group-multi-val').textContent = val;
                 row.querySelector('.group-multi-db').textContent = adjToDb(val);
@@ -341,10 +360,10 @@
 
         // Trim sliders
         var trimSliders = document.querySelectorAll('.trim-slider');
-        for (var i = 0; i < trimSliders.length; i++) {
+        for (i = 0; i < trimSliders.length; i++) {
             trimSliders[i].addEventListener('input', function() {
-                var cliId = parseInt(this.getAttribute('data-cli'));
-                var val = parseInt(this.value);
+                var cliId = parseInt(this.getAttribute('data-cli'), 10);
+                var val = parseInt(this.value, 10);
                 var row = this.parentElement;
                 row.querySelector('.trim-val').textContent = val;
                 row.querySelector('.trim-db').textContent = adjToDb(val);

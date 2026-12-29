@@ -12,13 +12,16 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
 
 """Tests for the mispairing gate in nimRumMeasSpikes.
 
-The gate used to live in the analysis tools, which let mispaired samples into
-the running mean, the plot and the .npy and pulled the reported figure well
-away from the true value. These tests pin the gate to this module and pin the
-printed format the tools parse.
+A mispaired sample that reaches the running mean, the plot or the .npy pulls
+the reported figure well away from the true value. These tests pin the gate to
+this module and pin the printed format that log parsers rely on.
 
 matplotlib, wavio and sounddevice are stubbed: the module imports them at top
 level but the capture path under test never calls them, and stubbing keeps the
@@ -27,7 +30,6 @@ test suite free of a 50 MB plotting dependency.
 
 import sys
 import types
-from typing import Tuple
 
 import numpy as np
 import pytest
@@ -51,7 +53,9 @@ def _install_stubs() -> None:
 
 _install_stubs()
 
-from nimRum.meas.nimRumMeasSpikes import (       # noqa: E402  (after stubs)
+from nimRum.meas.nimRumMeasSpikes import (  # noqa: E402  (after stubs)
+    MISPAIR_LEVEL_LIMIT_US,
+    MISPAIR_LEVEL_WINDOW,
     MISPAIR_STEP_LIMIT_US,
     NIMRUM_MEAS_SPIKES,
 )
@@ -134,7 +138,7 @@ def test_step_beyond_limit_is_excluded(offset_samples: int) -> None:
 
 
 def test_mispair_does_not_move_the_running_mean() -> None:
-    """The regression this gate exists for: a 78 ms sample dragging the mean."""
+    """The case this gate exists for: a 75 ms sample dragging the mean."""
     meas = _meas()
     _prime(meas)
     mean_before = float(np.mean(meas.synchDiff_Y))
@@ -147,9 +151,8 @@ def test_mispair_does_not_move_the_running_mean() -> None:
 def test_gate_recovers_and_does_not_stay_tripped() -> None:
     """rXArr/lXArr must keep the rejected sample, or the gate self-perpetuates.
 
-    This is a bug that was fixed: a withheld entry makes the next interval span
-    two capture buffers, which re-trips the gate and stays tripped until the
-    process restarts.
+    A withheld entry would make the next interval span two capture buffers,
+    which re-trips the gate and keeps it tripped until the process restarts.
 
     Note the cost of the gate being a FIRST DIFFERENCE — one mispair event
     flags two consecutive samples, the event and the return to a consistent
@@ -170,7 +173,7 @@ def test_gate_recovers_and_does_not_stay_tripped() -> None:
 
 
 def test_accepted_line_format(capsys: pytest.CaptureFixture) -> None:
-    """The tools parse this line; the removed columns must stay removed."""
+    """Log parsers rely on this line; derived columns must not reappear."""
     meas = _meas()
     _prime(meas, count=4)
     capsys.readouterr()
@@ -200,7 +203,7 @@ def test_suspect_line_states_its_reason(capsys: pytest.CaptureFixture) -> None:
 
 
 def test_first_sample_after_a_store_is_suspect() -> None:
-    """Kept from before: the store starves the capture, so the next pair is bad."""
+    """The store starves the capture, so the next pair is bad."""
     meas = _meas()
     _prime(meas)
     meas.storeGap = True
@@ -223,3 +226,102 @@ def test_reject_summary_reports_mispairs(capsys: pytest.CaptureFixture) -> None:
     out = capsys.readouterr().out
 
     assert "mispair=1" in out
+
+
+# ---------------------------------------------------------------------------
+# The LEVEL gate. The step gate compares against the previous sample whether or
+# not it was suspect, so it flags the jump INTO a mispair and then accepts the
+# plateau after it, which reaches the running mean, the plot and the .npy.
+# ---------------------------------------------------------------------------
+
+def _prime_level(meas: NIMRUM_MEAS_SPIKES, index: int = 100) -> None:
+    """Feed enough aligned samples for the level gate to have a reference."""
+    for _ in range(MISPAIR_LEVEL_WINDOW + 5):
+        meas.add(_stereo(index, index))
+
+
+def test_a_persistent_mispair_plateau_stays_suspect() -> None:
+    """Every sample of the plateau must be flagged, not just the first.
+    Without the level gate only the entry and the exit are caught."""
+    meas = _meas()
+    _prime_level(meas)
+    accepted_before = meas.sampleN
+
+    # Right channel latches a different spike event and STAYS there.
+    offset = 3600                      # 75 ms, far beyond any real excursion
+    assert _step_us(offset) > MISPAIR_LEVEL_LIMIT_US
+    for _ in range(5):
+        meas.add(_stereo(100 + offset, 100))
+
+    assert meas.sampleN == accepted_before, (
+        "no sample of a 75 ms plateau may be accepted")
+    assert meas.rejectCounts["mispair"] == 5
+    assert len(meas.rXArr) == MISPAIR_LEVEL_WINDOW + 10, (
+        "rejected samples must still enter the interval history")
+
+
+def test_level_gate_recovers_when_the_pairing_returns() -> None:
+    """A plateau must not latch the gate on forever."""
+    meas = _meas()
+    _prime_level(meas)
+
+    for _ in range(4):
+        meas.add(_stereo(100 + 3600, 100))
+    accepted_during = meas.sampleN
+    meas.add(_stereo(100, 100))        # pairing returns
+    meas.add(_stereo(100, 100))
+
+    assert accepted_during == MISPAIR_LEVEL_WINDOW + 5
+    assert meas.sampleN >= accepted_during + 1, "it must accept again"
+
+
+def test_real_slow_wander_is_not_flagged() -> None:
+    """One ADC sample of drift per second is far more than the real system
+    does, and it must still pass both gates."""
+    meas = _meas()
+    _prime_level(meas)
+    mispairs_before = meas.rejectCounts["mispair"]
+
+    for i in range(1, 41):             # 40 samples of steady drift
+        meas.add(_stereo(100 + i, 100))
+
+    assert _step_us(1) < MISPAIR_STEP_LIMIT_US
+    assert _step_us(40) < MISPAIR_LEVEL_LIMIT_US
+    assert meas.rejectCounts["mispair"] == mispairs_before, (
+        "steady drift is a real measurement, not a mispair")
+
+
+def test_level_gate_is_inert_without_enough_history() -> None:
+    """It must not fire during start-up, when there is no reference yet."""
+    meas = _meas()
+    _prime(meas, count=5)              # well below MISPAIR_LEVEL_WINDOW
+
+    meas.add(_stereo(100 + 3600, 100))     # trips the STEP gate only
+    meas.add(_stereo(100 + 3600, 100 + 3600))
+
+    assert len(meas.synchDiff_Y) < MISPAIR_LEVEL_WINDOW
+    assert meas.rejectCounts["mispair"] == 2, (
+        "the step gate's two-sample cost, and nothing from the level gate")
+
+
+def test_level_gate_cannot_latch_on_a_poisoned_reference() -> None:
+    """A poisoned reference must not lock the gate on permanently.
+
+    A burst of bad samples accepted before the window fills would poison a
+    reference built from accepted samples, after which the gate would reject
+    every CORRECT sample indefinitely. The reference is built from raw samples,
+    so it follows the measurement and the gate recovers on its own.
+    """
+    meas = _meas()
+    # A MAJORITY of the first window must be bad, or a median reference built
+    # from accepted samples still lands on the right level and the test proves
+    # nothing.
+    for _ in range(MISPAIR_LEVEL_WINDOW * 3 // 4):
+        meas.add(_stereo(100 + 3600, 100))
+    # Then settle at the true level and stay there.
+    for _ in range(MISPAIR_LEVEL_WINDOW * 2):
+        meas.add(_stereo(100, 100))
+
+    tail = meas.synchDiff_Y[-20:]
+    assert len(tail) == 20, "the gate must be accepting again at the end"
+    assert all(abs(v) < MISPAIR_LEVEL_LIMIT_US for v in tail)

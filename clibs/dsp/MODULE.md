@@ -10,7 +10,7 @@ and enables user-defined audio processing.
 libNimRumRx (closed source)
     │
     │ dlopen("libnimRumDSP.so") at startup
-    │ calls nimRumDSP_process() before magicPipe → ALSA
+    │ calls nimRumDSP_process() before output → ALSA
     │
     ▼
 libnimRumDSP.so (this module, open source)
@@ -102,7 +102,7 @@ if (dsp_handle) {
     dsp_init(NULL, sample_rate, num_channels);
 }
 
-// In audio loop, before magicPipe write:
+// In audio loop, before the output write:
 if (dsp_process) {
     dsp_process(data, num_channels, num_frames);
 }

@@ -1,11 +1,29 @@
+# Copyright (C) 2021-2026 AbtAudio AB
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# As a special exception, you may link this program with the nimRumLib
+# shared libraries (libNimRumTx_ct.so, libNimRumRx_ct.so) provided by
+# AbtAudio AB without those libraries being subject to the GPL-3.0.
+
 """Tests for the WiFi link survey parsing and fleet-relative judgement.
 
-The sample outputs are real captures. They cover the two driver behaviours
-that matter: a full field set, and a driver reporting neither WIDTH nor
-CENTER_FRQ1 (UWE5622).
+The sample outputs are modelled on real wpa_cli output. They cover the two
+driver behaviours that matter: a full field set, and a driver reporting neither WIDTH nor
+CENTER_FRQ1.
 """
 
-import pytest
 
 from nimRum.tx_fleet.network_survey import (
     SLOW_LINK_MBPS,
@@ -27,8 +45,8 @@ CENTER_FRQ1=5530
 AVG_RSSI=-61
 """
 
-# UWE5622. Reports neither WIDTH nor CENTER_FRQ1.
-POLL_OPI = """RSSI=-74
+# A 1x1 driver that reports neither WIDTH nor CENTER_FRQ1.
+POLL_1X1 = """RSSI=-74
 LINKSPEED=52
 NOISE=9999
 FREQUENCY=5180
@@ -57,9 +75,9 @@ class TestParseSignalPoll:
     def test_width_parsed_out_of_unit_suffix(self):
         assert parse_signal_poll("WIDTH=80 MHz")["width_mhz"] == 80
 
-    def test_opi_missing_fields_stay_absent(self):
+    def test_missing_fields_stay_absent(self):
         """Absent must not become zero — the UI shows n/a for these."""
-        r = parse_signal_poll(POLL_OPI)
+        r = parse_signal_poll(POLL_1X1)
         assert r["link_speed_mbps"] == 52
         assert r["rssi_dbm"] == -74
         assert "width_mhz" not in r
@@ -123,7 +141,7 @@ class TestAnnotateRelative:
         assert results[2]["slow"] is True
         assert results[0]["slow"] is False
 
-    def test_opi_not_flagged_when_the_fleet_is_all_opi(self):
+    def test_1x1_not_flagged_when_the_fleet_is_all_1x1(self):
         """An absolute limit would paint these red forever; relative does not."""
         results = [
             {"hostname": "rx40", "link_speed_mbps": 78},
@@ -134,7 +152,7 @@ class TestAnnotateRelative:
         assert all(r["link_speed_ratio"] >= SLOW_RATIO for r in results)
         assert all(r["slow"] is False for r in results)
 
-    def test_absolute_floor_still_catches_the_outlier_among_opis(self):
+    def test_absolute_floor_still_catches_the_outlier_among_1x1(self):
         """39 Mbps is bad even against its own board class."""
         results = [
             {"hostname": "rx40", "link_speed_mbps": 78},
@@ -176,8 +194,8 @@ class TestAnnotateRelative:
 class TestChannelConsensus:
     """All devices share one AP, so the fleet is its own reference.
 
-    In the captured snapshot the AP was on 5530 / 80 MHz (channels 100-112).
-    Most receivers reported FREQUENCY=5540 correctly; the rest reported 5180
+    In this example the AP is on 5530 / 80 MHz (channels 100-112). Most
+    receivers report FREQUENCY=5540 correctly; some drivers report 5180
     (channel 36) while associated and passing audio.
     """
 
@@ -197,7 +215,7 @@ class TestChannelConsensus:
             # brcmfmac twin that does not.
             {"hostname": "rxh", "frequency_mhz": 5180,
              "center_freq_mhz": 5530, "width_mhz": 80},
-            # UWE5622 — no WIDTH, no CENTER_FRQ1, stale FREQUENCY.
+            # No WIDTH, no CENTER_FRQ1, stale FREQUENCY.
             {"hostname": "rxf", "frequency_mhz": 5180},
             {"hostname": "rxg", "frequency_mhz": 5180},
             # Wired.
@@ -216,14 +234,14 @@ class TestChannelConsensus:
             d = next(x for x in r if x["hostname"] == name)
             assert d["channel_disagrees"] is False, name
 
-    def test_opis_are_now_flagged_too(self):
-        """The bug: they escaped the check by omitting CENTER_FRQ1/WIDTH."""
+    def test_drivers_without_width_are_now_flagged_too(self):
+        """Omitting CENTER_FRQ1/WIDTH must not let a driver escape the check."""
         r = annotate_channel_consensus(self._fleet())
         for name in ("rxf", "rxg"):
             d = next(x for x in r if x["hostname"] == name)
             assert d["channel_disagrees"] is True, name
 
-    def test_p50_still_flagged(self):
+    def test_wrong_center_freq_still_flagged(self):
         r = annotate_channel_consensus(self._fleet())
         d = next(x for x in r if x["hostname"] == "rxh")
         assert d["channel_disagrees"] is True
@@ -274,7 +292,7 @@ class TestChannelConsensus:
 
 class TestSpreadReporting:
     """The spread is reported, not smoothed away — a link that does not sit
-    still is itself the finding. Sample sets are real measurements.
+    still is itself the finding.
     """
 
     @staticmethod
@@ -292,13 +310,13 @@ class TestSpreadReporting:
         out["link_unstable"] = bool(spread >= UNSTABLE_SPREAD)
         return out
 
-    def test_p50_is_rock_stable(self):
+    def test_constant_speed_is_stable(self):
         r = self._summarise([434] * 8)
         assert r["link_speed_spread"] == 1.0
         assert r["link_unstable"] is False
         assert r["link_speed_min_mbps"] == r["link_speed_max_mbps"]
 
-    def test_p4_wanders_but_within_adjacent_mcs_steps(self):
+    def test_wander_within_adjacent_mcs_steps(self):
         """351-390 is ~1.11 — normal rate adaptation, below the threshold."""
         r = self._summarise([360, 390, 390, 390, 390, 351, 360, 360])
         assert r["link_speed_min_mbps"] == 351
@@ -306,13 +324,13 @@ class TestSpreadReporting:
         assert r["link_speed_spread"] == 1.11
         assert r["link_unstable"] is False
 
-    def test_p42_spread(self):
+    def test_low_speed_small_spread(self):
         r = self._summarise([52, 58, 58, 58, 58, 58, 58, 58])
         assert r["link_speed_spread"] == 1.12
         assert r["link_unstable"] is False
 
     def test_large_swing_is_flagged(self):
-        """One receiver across half an hour: 351 to 526 is 1.4986, shown as 1.50."""
+        """351 to 526 is 1.4986, shown as 1.50."""
         r = self._summarise([351, 400, 468, 526])
         assert r["link_speed_spread"] == 1.5
         assert r["link_unstable"] is True
@@ -343,8 +361,8 @@ class TestSpreadReporting:
 
 
 class TestRemoteCommand:
-    """The remote command silently collected one sample instead of N, because
-    the wpa_cli probe ended in 'exit $?' inside the sampling loop.
+    """The remote command must collect N samples. An 'exit $?' after the
+    wpa_cli probe inside the sampling loop would silently stop it after one.
     """
 
     def test_polls_the_requested_number_of_times(self):

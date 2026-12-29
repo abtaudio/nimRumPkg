@@ -93,7 +93,10 @@ Speakers on the circle can be grouped by dragging them together:
 - Groups use explicit glue bonds (union-find), not just angular proximity.
 - Thresholds are variables (`GLUE_THRESHOLD_DEG`, `SEPARATE_THRESHOLD_DEG`).
 - Glued speakers within a group share a single mute/unmute toggle.
-- TX is the source of truth for groups. Stored in `nimRumSceneState.json`.
+- TX is the source of truth for groups. Stored in `nimRumSceneState.json`, keyed by
+  speaker name, so a group or a scene mute stays with its speaker when other speakers
+  are enabled or disabled. The `cliIds` in the API below are positions in the current
+  client list and are only valid for the running TX.
 - On restore (page load or reset), speakers in the same group are positioned close together.
 
 ## Two-Layer Mute
@@ -176,7 +179,7 @@ nimRum/tx/nimRumTxCfg.py             — Config + two-layer mute state + scene p
 
 ## State Persistence
 - `txConfig.yaml` — Main volume, latency, client config (YAML)
-- `nimRumSceneState.json` — Groups + scene_mute per client (JSON, next to txConfig.yaml)
+- `nimRumSceneState.json` — Groups + scene_mute per client name (JSON, next to txConfig.yaml; an older file keyed by position is converted on the next TX start)
 - `localStorage` (browser) — Speaker angles only (visual positions)
 
 ## Notes
