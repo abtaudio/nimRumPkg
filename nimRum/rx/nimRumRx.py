@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -70,7 +70,8 @@ class nimRumRx(nimRumPyCommon.nimRumPyCommon):
             )
         self.led = nimRumPyLed.nimRumPyLed()
         self.kthread = nonBlockingConsole.NonBlockingConsole()
-        self.volCtrl = nimRumRxVolumeConversion.nimRumRxVolumeConversion(pcmType=self.cfg.get("volumeCtrl"))
+        self.volCtrl = nimRumRxVolumeConversion.nimRumRxVolumeConversion(
+            pcmType=self.cfg.get("volumeCtrl"))
 
         # Used by TX for identification (channel mapping)
         self.myName = self.getMyUniqueName()

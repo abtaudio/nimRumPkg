@@ -1,5 +1,5 @@
 /******************************************************************************
- * Copyright (C) 2021-2026 AbtAudio AB
+ * Copyright (C) 2021-2027 AbtAudio AB
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -215,6 +215,16 @@
                                                     srcVers.join(',').indexOf('unknown') >= 0);
         }
         html += '<span>Source PPM</span>' + val(txPpm, false);
+        /* A source can be selected and still be gone: its FIFO stays empty, every
+         * read underruns and txPPM reads exactly 0.00. The UI used to show that as
+         * a healthy source playing silence. Red while the underruns keep rising. */
+        var srcGone = hasSource && (data.txPPM === 0) && ((data.srcFifoCount || 0) === 0)
+                      && rising('srcGoneUnder', data.srcUnderrunCount || 0);
+        if (srcGone) {
+            html += '<span title="The selected source sends no audio: FIFO empty, every read '
+                 + 'underruns, source PPM exactly 0.00. Check the source device and its input.">'
+                 + 'Source state</span>' + val('SELECTED BUT SILENT', true);
+        }
         html += '<span>Latency</span>' + val((latUs / 1000).toFixed(0) + ' ms', false);
         /* Every receiver plays at the same latency_us, so the fleet is limited by
          * its worst receiver. Name it and the term, so the reason a lower latency
@@ -234,6 +244,19 @@
                  + val(fl.gaps1h + ' / ' + fl.gaps24h, fl.gaps1h > 0);
         }
         html += '<span>Clients</span>' + val(connected + ' / ' + clients.length, false);
+        /* Every device that sends to TX takes a slot in its sender table, whether it
+         * is configured or not - a spare board that is only switched on counts. When
+         * the table is full, devices share slots and timing for some clients becomes
+         * unreliable. Shown so that cause is visible instead of the system just
+         * looking broken. Red while new overflows are still happening. */
+        var st = data.senderTable;
+        if (st && st.slots) {
+            var stFullNow = rising('senderFull', st.fullCount || 0);
+            html += '<span title="Devices sending to TX (configured or not) against the slots TX has for them. '
+                 + 'Full: more devices on the network than TX can track - switch off unused boards.">Devices heard</span>'
+                 + val(st.used + ' / ' + st.slots + (st.fullCount ? ' - TABLE FULL, switch off unused devices' : ''),
+                       stFullNow, st.fullCount > 0);
+        }
         html += '<span>Link</span>' + val(txSig ? 'WiFi' : 'Wired', false);
         html += '<span>Signal</span>' + val(txSig ? txSig + ' dBm' : 'N/A', txSig && txSig < -60);
         html += '<span>Quality</span>' + val(txSig ? (txLink.quality || 0) + '/70' : 'N/A', false);
@@ -349,6 +372,31 @@
             html += '<div class="client-metrics">';
             var filterText = coStable >= 2 ? 'Stable' : (coStable === 1 ? 'PPM converging...' : 'Filters filling...');
             html += '<span>Filter</span>' + val(filterText, filterBad);
+            // How long ago this receiver's last reply reached TX. TX keeps serving
+            // the last status it got, so without this a receiver that went away
+            // kept looking healthy. Amber past 2 s, red past 10 s ("Lost").
+            var ageLvl = rxState.replyAgeLevel(c);
+            if (ageLvl >= 0) {
+                var ageS = c.replyAgeMs / 1000;
+                var ageTxt = ageLvl === 0 ? 'now'
+                           : (ageS < 120 ? ageS.toFixed(0) + ' s ago'
+                                         : (ageS / 60).toFixed(0) + ' min ago');
+                html += '<span title="Time since this receiver\'s last status reply reached TX. '
+                     + 'It replies several times a second while running; the values on this card '
+                     + 'are from that reply.">Last reply</span>'
+                     + val(ageTxt, ageLvl === 2, ageLvl === 1);
+            } else if (c.replyAgeMs === null && !c.paused) {
+                html += '<span>Last reply</span>' + val('none since TX started', false, true);
+            }
+            // degradationFlags bit 6: this receiver hears more transmitters than it has
+            // slots for (in the last minute), so its timing is unreliable for a reason
+            // that is outside the receiver. Usually a second TX on the network.
+            if ((c.degradationFlags || 0) & 0x40) {
+                html += '<span title="This receiver hears more transmitters than it can track. '
+                     + 'Usually a second TX on the same network. Its sync is unreliable until '
+                     + 'the extra transmitter is switched off.">Transmitters</span>'
+                     + val('too many on network', true);
+            }
             // Separate from the line above: the estimate is usable before its window
             // is full. Not marked red while filling - nothing is wrong, it is early.
             if (fullDiag) {
@@ -360,7 +408,7 @@
                  + val(coFiltStdDev + ' µs', coFiltStdDevBad, coFiltStdDevWarn);
             // Control error against the receiver's own target, also not playback sync.
             if (fullDiag) html += '<span title="Moving average of the control error: how far the playout actuator is from the receiver\'s own target. Estimator self-assessment - NOT measured playback sync.">Actuator err (est)</span>'
-                 + val(avgTta + ' µs', avgTtaBad);
+                 + val((avgTta >= 32767 ? '≥ 32767' : avgTta) + ' µs', avgTtaBad);
             if (fullDiag) {
                 html += '<span>Filter Margin</span>' + val((c.marginSct || 0) + '/' + (c.marginCst || 0) + ' µs', false);
             }

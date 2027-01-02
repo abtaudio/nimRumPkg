@@ -1,5 +1,5 @@
 /******************************************************************************
- * Copyright (C) 2021-2026 AbtAudio AB
+ * Copyright (C) 2021-2027 AbtAudio AB
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -82,6 +82,21 @@ typedef nim_rum_audio_source_pkt_header_t pkt_header_t;
  * it). Each ping is a single small datagram, so 5 s costs 0.2 pkt/s per source
  * and bounds the lag at ~6 s including the LED's own 1 s poll. */
 #define PING_INTERVAL_US 5000000ULL
+
+/* An SPDIF input that comes back is a selection event: the user has just turned
+ * the TV on, so this source asks TX to become active, as if its button had been
+ * pressed. "Comes back" means decoded blocks arrive again after none for
+ * INPUT_GAP_US. A source TX has stopped still decodes (the capture thread keeps
+ * running), which is what makes the return visible at all.
+ *
+ * An analog input decodes continuously, silence included, so it never shows a
+ * gap and never asks. The startup is not a return either: the gap has to be
+ * observed while running, so a reboot does not make a source grab the system. */
+#define INPUT_GAP_US     3000000ULL
+#define INPUT_FRESH_US    500000ULL
+/* Waits in the ALSA branch before handing control back to the outer loop:
+ * 500 x 1 ms, then 10 x 100 ms = ~1.5 s. */
+#define WAIT_GIVE_BACK_COUNT 510
 
 // ******************
 // ***** STATE  *****
@@ -373,6 +388,8 @@ static void *capture_send_thread(void *arg) {
   memset(&txAddr, 0, sizeof(txAddr));
 
   int wasStreaming = 1;
+  int inputGapSeen = 0;
+  uint64_t const threadStart_us = get_monotonic_us();
 
   // Send initial ping immediately
   lastPingTime_us = get_monotonic_us() - PING_INTERVAL_US;
@@ -457,6 +474,23 @@ static void *capture_send_thread(void *arg) {
       }
     }
 
+    if (g_captureMode != 2) {
+      uint64_t const nowIn = get_monotonic_us();
+      uint64_t const lastIn = capture_get_last_push_us();
+      uint64_t const ref = lastIn ? lastIn : threadStart_us;
+      if (nowIn > ref && (nowIn - ref) > INPUT_GAP_US) {
+        inputGapSeen = 1;
+      } else if (inputGapSeen && lastIn && (nowIn - lastIn) < INPUT_FRESH_US) {
+        inputGapSeen = 0;
+        // Asked whether or not this source thinks it is streaming: while its
+        // input was gone TX may have fallen back to another source, and the
+        // STOP saying so can still be on its way.
+        g_pendingPingFlags = NIM_RUM_AUDIO_SOURCE_FLAG_REQUEST_ACTIVE;
+        printf("nimRumAudioSource: input is back, requesting active\n");
+        fflush(stdout);
+      }
+    }
+
     if (!g_streaming) {
       if (wasStreaming) {
         wasStreaming = 0;
@@ -517,6 +551,9 @@ static void *capture_send_thread(void *arg) {
         res = capture_get_fifo_count();
         if (res < FRAMES_PER_PKT) {
           wait_count++;
+          if (wait_count > WAIT_GIVE_BACK_COUNT) {
+            break;
+          }
           if (wait_count > 500) {
             // No data for >500ms — ALSA device likely not ready.
             // Back off to avoid spinning CPU and thrashing memory.
@@ -527,6 +564,13 @@ static void *capture_send_thread(void *arg) {
         }
       }
       if (!g_running) break;
+      if (res < FRAMES_PER_PKT) {
+        // No input. Go round the outer loop rather than wait here: the ping
+        // and TX's reply are handled there, and a source parked in this loop
+        // stopped pinging for as long as its input was gone - TX then dropped
+        // it from the source list and its STOP never arrived.
+        continue;
+      }
 
       capture_get_data(data, FRAMES_PER_PKT, &samplesQueued,
                                    &activeChannels, &channelMapping,

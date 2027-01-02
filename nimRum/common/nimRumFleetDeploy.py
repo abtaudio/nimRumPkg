@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -137,6 +137,11 @@ SSH_OPTS_DEFAULT = [
     "-o", "ConnectTimeout=5",
     "-o", "StrictHostKeyChecking=accept-new",
 ]
+
+# pip install budget on the device. A --no-deps install only unpacks the wheel; a
+# deps install may resolve and build packages, which takes minutes on a Pi Zero 2 W.
+INSTALL_TIMEOUT_S = 60
+INSTALL_TIMEOUT_WITH_DEPS_S = 900
 
 # The single definition of "restart every nimRum process on this box, whatever its
 # role is". It asks the device which nimrum-* units are enabled rather than naming
@@ -294,14 +299,18 @@ def deploy_single_device(
         f"--force-reinstall {no_deps_flag} {remote_tmp} 2>&1; "
         f"rm -f {remote_tmp}; "
         # 5. Symlink shared library
-        "nimDir=$(python3 -c \"import nimRum,os;print(os.path.dirname(nimRum.__file__))\" 2>/dev/null); "
+        "nimDir=$(python3 -c "
+        "\"import nimRum,os;print(os.path.dirname(nimRum.__file__))\" 2>/dev/null); "
         "if [ -f \"$nimDir/libnimRumDSP.so\" ]; then "
         "  ln -sf \"$nimDir/libnimRumDSP.so\" /usr/local/lib/libnimRumDSP.so; ldconfig; "
         "fi; "
         "echo INSTALL_DONE"
     )
+    # Resolving and building dependencies on a Pi Zero 2 W takes minutes, not
+    # seconds, so a deps install gets a much longer budget than a plain one.
+    install_timeout = INSTALL_TIMEOUT_WITH_DEPS_S if with_deps else INSTALL_TIMEOUT_S
     rc, stdout, stderr = _run_ssh(target, f"sudo bash -c '{install_cmd}'",
-                                  ssh_opts, timeout=60)
+                                  ssh_opts, timeout=install_timeout)
     if "INSTALL_DONE" not in stdout and "Successfully installed" not in stdout:
         return {"error": f"Install failed: {stdout[-200:]}"}
 

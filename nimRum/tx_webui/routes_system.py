@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -25,6 +25,8 @@ import os
 
 from flask import Blueprint, jsonify, request
 
+import nimRum.tx_fleet.device_info as _device_info
+import nimRum.tx_fleet.pypkg_deploy as _sys_deploy
 from nimRum.tx_webui.app import _SSH_KEY_PATH, _device_registry
 
 system_bp = Blueprint('system_bp', __name__)
@@ -33,11 +35,7 @@ system_bp = Blueprint('system_bp', __name__)
 # System API endpoints (software update, fleet deploy, config)
 # ---------------------------------------------------------------------------
 
-import nimRum.tx_fleet.pypkg_deploy as _sys_deploy
-
 _sys_deploy.configure(_device_registry, _SSH_KEY_PATH)
-
-import nimRum.tx_fleet.device_info as _device_info
 
 
 @system_bp.route("/api/system/tx-version")
@@ -97,7 +95,8 @@ def api_system_fleet_update():
     if not wheel_path:
         wheel_path = _sys_deploy.get_tx_wheel_path()
     if not wheel_path:
-        return jsonify({"error": "No wheel available. Upload one or update TX from PyPI first."}), 400
+        return jsonify(
+            {"error": "No wheel available. Upload one or update TX from PyPI first."}), 400
     result = _sys_deploy.deploy_fleet(wheel_path)
     return jsonify(result)
 
@@ -171,20 +170,18 @@ def api_config_tx_get():
 
 @system_bp.route("/api/config/tx", methods=["PUT"])
 def api_config_tx_put():
-    """Write txConfig.yaml (validates YAML syntax first)."""
-    import yaml as _yaml
+    """Write txConfig.yaml (validated first, see validate_tx_config_yaml)."""
     data = request.get_json(force=True)
     content = data.get("content", "")
     path = data.get("path", "")
     if not path:
         return jsonify({"error": "No path specified"}), 400
-    # Validate YAML syntax before writing
-    try:
-        parsed = _yaml.safe_load(content)
-        if not isinstance(parsed, dict):
-            return jsonify({"error": "YAML must be a mapping (dict), got " + type(parsed).__name__}), 400
-    except _yaml.YAMLError as e:
-        return jsonify({"error": f"YAML syntax error: {e}"}), 400
+    # Validate before writing: syntax, and the valid-YAML values that would take
+    # TX down on its restart (e.g. "offset_us: -34000# 273" parses as a string).
+    from nimRum.tx.nimRumTxCfg import validate_tx_config_yaml
+    ok, err = validate_tx_config_yaml(content)
+    if not ok:
+        return jsonify({"error": err}), 400
     try:
         with open(path, 'w') as f:
             f.write(content)

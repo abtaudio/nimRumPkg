@@ -1,5 +1,5 @@
 /******************************************************************************
- * Copyright (C) 2021-2026 AbtAudio AB
+ * Copyright (C) 2021-2027 AbtAudio AB
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,11 +19,19 @@
  * AbtAudio AB without those libraries being subject to the GPL-3.0.
  ******************************************************************************/
 
+#include <time.h>
+
 #include "capture.h"
 #include "nimrum_log.h"
 
 static capture_t g_cap;
 static void *capture_run(void *actVoid);
+
+static uint64_t _mono_us(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
+}
 
 static int _capture_init(capture_t *act, char *pcmInputName) {
 
@@ -295,6 +303,7 @@ int capture_push_to_queue(int32_t **bufPtr, int numOfSamples,
   }
 
   act->txPPM = txPPM;
+  act->lastPushMono_us = _mono_us();
 
   /* KEEP Q STORAGE BELOW A MAX VALUE
       This to keep this q as short as possible by not allowing storage of too
@@ -346,6 +355,13 @@ int capture_get_data(int32_t *data_out[], int num_of_frames, int *samples_queued
 
 int capture_get_fifo_count(void) {
     return _capture_get_fifo_count(&g_cap);
+}
+
+uint64_t capture_get_last_push_us(void) {
+    pthread_mutex_lock(&g_cap.QLockMtx);
+    uint64_t const t = g_cap.lastPushMono_us;
+    pthread_mutex_unlock(&g_cap.QLockMtx);
+    return t;
 }
 
 const char *capture_get_layout_name(void) {

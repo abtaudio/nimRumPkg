@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -36,10 +36,8 @@ from nimRum.rx.nimRumRxCfg import nimRumRxCfg, validate_rx_config_yaml
 
 
 def _write_cfg(text: str) -> str:
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w", suffix=".yaml", delete=False)
-    tmp.write(text)
-    tmp.close()
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
+        tmp.write(text)
     return tmp.name
 
 

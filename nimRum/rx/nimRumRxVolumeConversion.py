@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -96,7 +96,8 @@ class nimRumRxVolumeConversion():
       elif self.pcmType == "default":
           self._default(volIn)
       else:
-          print("{}, Cannot convert volume. pcmType:{} volIn:{}".format(__file__, self.pcmType, volIn))
+          print("{}, Cannot convert volume. pcmType:{} volIn:{}".format(
+              __file__, self.pcmType, volIn))
           self.softVolumeEnable = 1
           self.volInLast = 0
           self.volOut = 0

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -68,9 +68,8 @@ class nimRumRxCfg:
     def __init__(self, configFile="./rxConfig.yaml"):
 
         try:
-            cfgFile = open(configFile)
-            self.cfg = yaml.load(cfgFile, Loader=Loader)
-            cfgFile.close()
+            with open(configFile) as cfgFile:
+                self.cfg = yaml.load(cfgFile, Loader=Loader)
             self.usefulPath = os.path.dirname(os.path.abspath(configFile))
             print("Read: " + configFile)
         except (OSError, yaml.YAMLError):
@@ -240,10 +239,9 @@ class nimRumRxCfg:
         fileName = os.path.join(self.usefulPath, "rxConfig.last")
 
         try:
-            file = open(fileName, "w")
-            file.write(helpStr)
-            yaml.dump(self.cfg, file)
-            file.close()
+            with open(fileName, "w") as file:
+                file.write(helpStr)
+                yaml.dump(self.cfg, file)
         except (OSError, yaml.YAMLError):
             print("Failed writing: " + fileName)
 

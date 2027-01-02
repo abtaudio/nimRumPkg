@@ -97,6 +97,8 @@ extend-exclude = ["obsolete", ".venv-test", ".venv", "build", "dist", "RESULT"]
 
 [tool.ruff.lint]
 # F   pyflakes          - undefined names, unused imports, broken .format()
+# E4  pycodestyle       - imports at top of file
+# E5  pycodestyle       - line length
 # E7  pycodestyle       - bare except, == None, == True, ambiguous `l`, semicolons
 # E9  pycodestyle       - syntax and IO errors
 # W   pycodestyle       - trailing whitespace
@@ -105,7 +107,9 @@ extend-exclude = ["obsolete", ".venv-test", ".venv", "build", "dist", "RESULT"]
 # I   isort             - import order
 # FA102                 - `X | None` without `from __future__ import annotations`,
 #                         which fails at import on Python 3.9
-select = ["F", "E7", "E9", "W", "B", "I", "FA102"]
+# SIM115                - open() outside a `with`; a handle that must live for the
+#                         whole run says so with a noqa and its reason
+select = ["F", "E4", "E5", "E7", "E9", "W", "B", "I", "FA102", "SIM115"]
 
 # Nothing is ignored. If a finding is wrong, fix the code or change the select
 # list deliberately - do not add entries here to make a number go down.

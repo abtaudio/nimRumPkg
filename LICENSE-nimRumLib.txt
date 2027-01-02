@@ -1,4 +1,4 @@
-COPYRIGHT (c) 2021-2026, AbtAudio AB, All rights reserved.
+COPYRIGHT (c) 2021-2027, AbtAudio AB, All rights reserved.
 
 TERMS FOR THE nimRumLib BINARIES
 ================================

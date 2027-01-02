@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -325,3 +325,23 @@ def test_level_gate_cannot_latch_on_a_poisoned_reference() -> None:
     tail = meas.synchDiff_Y[-20:]
     assert len(tail) == 20, "the gate must be accepting again at the end"
     assert all(abs(v) < MISPAIR_LEVEL_LIMIT_US for v in tail)
+
+
+def test_jitter_buffer_time_axis_survives_the_trim() -> None:
+    """synchDiff_X is rebased when old samples are trimmed; the jitter buffer is not."""
+    meas = NIMRUM_MEAS_SPIKES(capRate=CAP_RATE, maxInt=SPIKE_AMPLITUDE, maxTime_sec=2)
+    for _ in range(60):          # 60 buffers of 100 ms = 6 s, well past maxTime_sec
+        meas.add(_stereo(100, 100))
+    t = np.array(meas.jitterT)
+    assert len(t) == 60
+    assert len(meas.synchDiff_X) < 60, "the time plot buffer must have been trimmed"
+    steps = np.diff(t)
+    assert np.allclose(steps, BUFFER_LEN / CAP_RATE), "time axis must stay continuous"
+
+
+def test_suspect_samples_stay_out_of_the_jitter_buffer() -> None:
+    meas = _meas()
+    _prime(meas)
+    before = len(meas.jitterY)
+    meas.add(_stereo(100 + 100, 100))      # a mispair
+    assert len(meas.jitterY) == before

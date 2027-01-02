@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,6 +21,7 @@
 
 import json
 import os
+import shutil
 import sys
 
 import yaml
@@ -116,6 +117,131 @@ def scene_state_to_file(mute: dict, groups: list, names: list, saved_mute: dict,
 
 # Volume range — must match the library's maximum volume (7-bit wire protocol)
 VOL_MAX = 127
+
+# The top-level key every txConfig.yaml setting lives under.
+TX_CONFIG_ROOT_KEY = "nimRumTXConfig"
+
+# Per-client fields that TX does arithmetic on or passes to the C library. YAML
+# parses "offset_us: -34000# 273" (a comment without a space before '#') as the
+# STRING "-34000# 273", and a str in one of these crash-looped TX on every
+# restart. Validated at save time (validate_tx_config_yaml) and again at load.
+_TX_CLI_INT_FIELDS = ("offset_us", "volCal")
+_TX_INT_FIELDS = ("latency_us", "startupVolume")
+
+
+def _is_intlike(val) -> bool:
+    """True if val is an int, or a float/str that converts cleanly to an int."""
+    if isinstance(val, bool):
+        return False
+    if isinstance(val, int):
+        return True
+    if isinstance(val, float):
+        return val.is_integer()
+    try:
+        int(str(val).strip())
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _int_hint(val) -> str:
+    """A short hint for the most likely cause of a non-integer value."""
+    if isinstance(val, str) and "#" in val:
+        return " A '#' comment needs a space before it (write '-34000 # note')."
+    return " Remove any unit suffix (write 710, not 710us)."
+
+
+def validate_tx_config_yaml(content: str):
+    """Validate txConfig.yaml text before it is written.
+
+    Returns (ok, error_message); error_message is "" when ok is True. Catches
+    valid YAML that would take TX down: a non-integer in a numeric field, a
+    client without a name, or the same client listed twice.
+    """
+    try:
+        parsed = yaml.safe_load(content)
+    except yaml.YAMLError as e:
+        return False, f"YAML syntax error: {e}"
+    if not isinstance(parsed, dict):
+        return False, f"YAML must be a mapping (dict), got {type(parsed).__name__}"
+    section = parsed.get(TX_CONFIG_ROOT_KEY)
+    if not isinstance(section, dict):
+        return False, f"Missing or malformed '{TX_CONFIG_ROOT_KEY}' section"
+    for field in _TX_INT_FIELDS:
+        if field in section and not _is_intlike(section[field]):
+            return False, (f"'{field}' must be an integer, got {section[field]!r}."
+                           + _int_hint(section[field]))
+    clients = section.get("clients", [])
+    if not isinstance(clients, list):
+        return False, "'clients' must be a list"
+    seen = set()
+    for i, cli in enumerate(clients):
+        if not isinstance(cli, dict) or not cli.get("name"):
+            return False, f"Client number {i + 1} has no 'name'"
+        name = cli["name"]
+        if name in seen:
+            return False, f"Client '{name}' is listed twice"
+        seen.add(name)
+        for field in _TX_CLI_INT_FIELDS:
+            if field in cli and not _is_intlike(cli[field]):
+                return False, (f"Client '{name}': '{field}' must be an integer, got "
+                               f"{cli[field]!r}." + _int_hint(cli[field]))
+    return True, ""
+
+# Accepted range for a latency set at runtime, in us. The lower bound only rejects
+# nonsense; whether a value is too low for the fleet is TX's per-client validation
+# against measured network minimums. The upper bound is a typo guard (10 s).
+LATENCY_US_MIN = 1
+LATENCY_US_MAX = 10_000_000
+
+
+def set_top_level_scalar(text: str, key: str, value: str) -> str:
+    """Set one scalar directly under ``nimRumTXConfig:`` in YAML text.
+
+    Edits the one line in place so the user's comments, ordering and layout
+    survive, which a load/dump round trip would destroy. A trailing comment on
+    the line is kept. If the key is absent it is added as the first entry of
+    the block, at the block's own indentation.
+
+    Args:
+        text: The whole txConfig.yaml content.
+        key: A key at the first level under nimRumTXConfig.
+        value: The new value, already formatted as YAML.
+
+    Returns:
+        The updated text.
+
+    Raises:
+        ValueError: If there is no ``nimRumTXConfig:`` block.
+    """
+    lines = text.splitlines(keepends=True)
+    root = next((i for i, ln in enumerate(lines)
+                 if ln.rstrip() == TX_CONFIG_ROOT_KEY + ":"), None)
+    if root is None:
+        raise ValueError("no " + TX_CONFIG_ROOT_KEY + ": block")
+
+    indent = None
+    for i in range(root + 1, len(lines)):
+        ln = lines[i]
+        stripped = ln.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lead = len(ln) - len(ln.lstrip(" "))
+        if lead == 0:
+            break  # next top-level key: the block has ended
+        if indent is None:
+            indent = lead
+        if lead != indent or not stripped.startswith(key + ":"):
+            continue
+        rest = stripped[len(key) + 1:]
+        hash_at = rest.find(" #")
+        comment = rest[hash_at:] if hash_at >= 0 else ""
+        eol = "\n" if ln.endswith("\n") else ""
+        lines[i] = " " * indent + key + ": " + value + comment + eol
+        return "".join(lines)
+
+    lines.insert(root + 1, " " * (indent or 2) + key + ": " + value + "\n")
+    return "".join(lines)
 
 # One wire volume step in dB. The PCM512x/TAS5756M hardware mixer is 0.5 dB per
 # register step, and the software volume curve is matched to it, so this holds
@@ -230,8 +356,8 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
 
         self.cliNames = self._getCliVals("name", default="Missing")
         self.cliLocation = self._getCliVals("location")
-        self.cliVolCal = self._getCliVals("volCal", default=0)
-        self.cliLatencyOffset = self._getCliVals("offset_us", default=0)
+        self.cliVolCal = self._getCliInts("volCal", default=0)
+        self.cliLatencyOffset = self._getCliInts("offset_us", default=0)
 
         # Channel layout system
         self.channelLayouts = self._getTxVal("channelLayouts", default={})
@@ -293,7 +419,8 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
                     # New format uses integer channel, not list
                     ch = entry.get("channel")
                     if isinstance(ch, list) and len(ch) > 1:
-                        print("Found > 1 channels assigned to client {}, in CODEC_WAVE mode".format(idx))
+                        print("Found > 1 channels assigned to client {}, in CODEC_WAVE mode"
+                              .format(idx))
                         testErrFound = True
         if testErrFound:
             print("See {} for more info".format(__file__))
@@ -376,8 +503,26 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
             if keyName in d:
                 res.append(d[keyName])
             else:
-                print("Using default value for client number {}/{}: {}={}".format(idx, d["name"], keyName, default))
+                print("Using default value for client number {}/{}: {}={}".format(
+                    idx, d["name"], keyName, default))
 
+                res.append(default)
+        return res
+
+    def _getCliInts(self, keyName, default=0):
+        """Like _getCliVals, but a non-integer falls back to default with a loud error.
+
+        A hand-edited file can still bypass the save-time check, and one bad value
+        must not keep TX from starting - it used to crash-loop it with a TypeError.
+        """
+        res = []
+        for val, d in zip(self._getCliVals(keyName, default=default), self.clientData):
+            if _is_intlike(val):
+                res.append(int(float(val)) if isinstance(val, float) else int(str(val).strip()))
+            else:
+                print("txConfig ERROR: client {}: {} = {!r} is not an integer, using {}.{}"
+                      .format(d.get("name"), keyName, val, default, _int_hint(val)),
+                      file=sys.stderr)
                 res.append(default)
         return res
 
@@ -596,6 +741,41 @@ class nimRumTxCfg(nimRumTxRemote.nimRumTxRemote, nimRumTxLanCtrl.nimRumTxLanCtrl
     def getLatency(self, cliId):
         lat = self.latency + self.cliLatencyOffset[cliId]
         return lat
+
+    def set_latency(self, latency_us: int) -> None:
+        """Set the fleet latency and write it to txConfig.yaml.
+
+        Written back so the value a user sets is the value TX comes up with after
+        a restart; otherwise the file silently disagrees with the running system.
+        Only the ``latency_us:`` line is edited, so comments survive. The write
+        goes to a temporary file that replaces the real one, so a failure part
+        way cannot leave a truncated config. A symlinked config is followed and
+        its target updated, never replaced by a plain file.
+
+        Args:
+            latency_us: The new latency in microseconds.
+
+        Raises:
+            ValueError: If latency_us is not an int in the accepted range.
+            OSError: If the config file cannot be read or written. The in-memory
+                value is left unchanged in that case.
+        """
+        if isinstance(latency_us, bool) or not isinstance(latency_us, int):
+            raise ValueError("latency_us must be an integer, got {!r}".format(latency_us))
+        if not LATENCY_US_MIN <= latency_us <= LATENCY_US_MAX:
+            raise ValueError("latency_us {} outside {}..{}".format(
+                latency_us, LATENCY_US_MIN, LATENCY_US_MAX))
+
+        path = os.path.realpath(self.configFile)
+        with open(path) as f:
+            text = f.read()
+        updated = set_top_level_scalar(text, "latency_us", str(latency_us))
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(updated)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+        self.latency = latency_us
 
     def _load_scene_state(self) -> None:
         """Load persisted scene state (groups + scene_mute) from JSON, by client name."""

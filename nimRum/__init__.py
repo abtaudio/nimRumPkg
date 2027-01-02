@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -36,4 +36,4 @@ except Exception:
 # The gate catches an old .so under a new wheel. The reverse, a new .so under an
 # old wheel, cannot be caught here because the old wheel carries the old
 # minimum, so lib and pkg must be upgraded together.
-LIB_VERSION_MIN = "3.9.0"
+LIB_VERSION_MIN = "3.10.0"

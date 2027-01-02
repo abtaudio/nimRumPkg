@@ -1,5 +1,5 @@
 /******************************************************************************
- * Copyright (C) 2021-2026 AbtAudio AB
+ * Copyright (C) 2021-2027 AbtAudio AB
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -102,15 +102,31 @@
     // finetuning (status 0) has coFiltStdDevUs > 0 once its clock estimate starts
     // producing output (shortly after boot), so all-zero metrics with status >= 0
     // means nothing is coming back from it.
+    // A reply older than this means the receiver is not answering: it replies
+    // several times a second while it runs.
+    var LOST_AFTER_MS = 10000;
+    var STALE_AFTER_MS = 2000;
+
     function isLost(c) {
         if (!c) return false;
-        /* Only fields that every library build reports may be used here.
-         *
-         * This is a heuristic because /api/status has no per-client age: TX serves
-         * the last reply it got, indefinitely. An age field would replace it. */
+        /* replyAgeMs (ms since the last reply reached TX) decides when TX reports
+         * it. Older TX builds do not, and a client that has not replied since TX
+         * started has no age yet; both fall back to the heuristic below, which
+         * uses only fields every library build reports. */
+        if (typeof c.replyAgeMs === 'number') {
+            return c.replyAgeMs > LOST_AFTER_MS;
+        }
         return (c.status >= 0 && c.coFiltStdDevUs === 0 &&
                 c.avgTtaUs === 0 && c.wifiSignal === 0 &&
                 c.rxMissedPkts === 0);
+    }
+
+    // 0 = fresh, 1 = stale (replies late), 2 = lost; -1 = TX does not report it.
+    function replyAgeLevel(c) {
+        if (!c || typeof c.replyAgeMs !== 'number') return -1;
+        if (c.replyAgeMs > LOST_AFTER_MS) return 2;
+        if (c.replyAgeMs > STALE_AFTER_MS) return 1;
+        return 0;
     }
 
     function stateName(c) {
@@ -153,6 +169,7 @@
         NET_RING_COLORS: NET_RING_COLORS,
         NET_RING_NAMES: NET_RING_NAMES,
         isLost: isLost,
+        replyAgeLevel: replyAgeLevel,
         isLockedPlus: isLockedPlus,
         stateName: stateName,
         stateColor: stateColor,

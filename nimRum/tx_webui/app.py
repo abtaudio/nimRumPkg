@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -36,6 +36,9 @@ import threading
 import time
 
 from flask import Flask, jsonify, request, send_from_directory
+
+from nimRum.tx_fleet.device_registry import DeviceRegistry
+from nimRum.tx_webui.latency_history import LatencyHistory
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 _PKG_DIR = os.path.dirname(_DIR)
@@ -118,14 +121,10 @@ _status_cache: dict = {"txOnline": False}
 _status_lock = threading.Lock()
 
 # Device registry — single source of truth for device IPs, SSH users, roles
-from nimRum.tx_fleet.device_registry import DeviceRegistry
-
 _device_registry = DeviceRegistry()
 
 # Day-long per-receiver latency history behind "Min possible latency". Fed from
 # the updater thread below, so it records whether or not a browser is open.
-from nimRum.tx_webui.latency_history import LatencyHistory
-
 _latency_history = LatencyHistory()
 
 
@@ -352,12 +351,14 @@ def api_groups_store():
 # Register Blueprints
 # ---------------------------------------------------------------------------
 
-from nimRum.tx_webui.routes_calibration import calibration_bp
-from nimRum.tx_webui.routes_channelmap import channelmap_bp
-from nimRum.tx_webui.routes_firmware import firmware_bp
-from nimRum.tx_webui.routes_levels import levels_bp
-from nimRum.tx_webui.routes_network import network_bp
-from nimRum.tx_webui.routes_system import system_bp
+# Each route module imports app and the shared state from this module, so these
+# imports have to come after everything above is defined.
+from nimRum.tx_webui.routes_calibration import calibration_bp  # noqa: E402 - needs app above
+from nimRum.tx_webui.routes_channelmap import channelmap_bp  # noqa: E402 - needs app above
+from nimRum.tx_webui.routes_firmware import firmware_bp  # noqa: E402 - needs app above
+from nimRum.tx_webui.routes_levels import levels_bp  # noqa: E402 - needs app above
+from nimRum.tx_webui.routes_network import network_bp  # noqa: E402 - needs app above
+from nimRum.tx_webui.routes_system import system_bp  # noqa: E402 - needs app above
 
 app.register_blueprint(levels_bp)
 app.register_blueprint(channelmap_bp)

@@ -1,5 +1,5 @@
 /******************************************************************************
- * Copyright (C) 2021-2026 AbtAudio AB
+ * Copyright (C) 2021-2027 AbtAudio AB
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -76,6 +76,7 @@ typedef struct {
     unsigned char qData[CAPTURE_MAX_CHANNELS][CAPTURE_Q_LEN * CAPTURE_Q_WIDTH];
     float txPPM;
     char pcmDevName[CAPTURE_PCM_NAME_MAX_LEN];
+    uint64_t lastPushMono_us;  // CLOCK_MONOTONIC of the last decoded block, 0 = none yet
 } capture_t;
 
 // Public API
@@ -84,6 +85,10 @@ int capture_get_data(int32_t *data_out[], int num_of_frames, int *samples_queued
                      int *active_channels, uint64_t *layout, float *tx_ppm,
                      int *data_valid);
 int capture_get_fifo_count(void);
+/* CLOCK_MONOTONIC time (us) of the last decoded block, 0 if none yet. Keeps
+ * running while the source is not streaming, so it tells whether a signal is
+ * present on the input independent of whether anyone reads the FIFO. */
+uint64_t capture_get_last_push_us(void);
 const char *capture_get_layout_name(void);
 int capture_close(void);
 

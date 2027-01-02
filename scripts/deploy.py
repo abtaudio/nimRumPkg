@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -47,7 +47,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PKG_DIR = os.path.dirname(SCRIPT_DIR)
 sys.path.insert(0, PKG_DIR)
 
-from nimRum.common.nimRumFleetDeploy import (
+from nimRum.common.nimRumFleetDeploy import (  # noqa: E402 - needs sys.path set above
     _build_ssh_opts,
     _run_ssh,
     deploy_fleet,

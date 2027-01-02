@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -150,6 +150,11 @@ class _LibNimRumTxStatus(ctypes.Structure):
         # Appended after full_diagnostics to match the C struct exactly, where it is
         # deliberately NOT beside the other seen_* arrays: those offsets must not move.
         ("seen_update_methods", _c_uint8 * 32),
+        # Sender table (appended last in the C struct as well).
+        ("comm_senders", _c_int),
+        ("comm_sender_slots", _c_int),
+        ("comm_table_full_cnt", _c_uint32),
+        ("cli_reply_age_ms", _c_uint32 * 32),
     ]
 
 
@@ -454,11 +459,15 @@ def c_libNimRumTxGetStatus() -> dict:
             "haltedFillFrames": int(st.cli_halted_fill_frames[i]),
             "initGeneration": int(st.cli_init_generation[i]),
             "rxMissedPkts": int(st.cli_rx_missed_pkts[i]),
+            # ms since this client's last reply reached TX; None = never replied.
+            "replyAgeMs": (None if st.cli_reply_age_ms[i] == 0xFFFFFFFF
+                           else int(st.cli_reply_age_ms[i])),
             "alsaBufferMs": int(st.cli_alsa_buffer_ms[i]),
             "silenceThrMs": int(st.cli_silence_thr_ms[i]),
             "rxLoopMaxUs": int(st.cli_rx_loop_max_us[i]),
             "cpuLoad": float(st.cli_cpu_load_percent[i]) / 100.0,
-            "ipAddr": bytes(st.cli_ip_addr[i]).split(b"\x00", 1)[0].decode("utf-8", errors="replace"),
+            "ipAddr": bytes(st.cli_ip_addr[i]).split(b"\x00", 1)[0].decode(
+                "utf-8", errors="replace"),
         }
         clients.append(cli)
 
@@ -473,18 +482,30 @@ def c_libNimRumTxGetStatus() -> dict:
         "srcFifoLatencyUs": st.src_fifo_latency_us,
         "srcUnderrunCount": st.src_underrun_count,
         "srcReadCount": st.src_read_count,
+        # Devices sending to TX, the slots it has for them, and how often the
+        # table was full. Full = more devices on the network than TX can track.
+        "senderTable": {
+            "used": int(st.comm_senders),
+            "slots": int(st.comm_sender_slots),
+            "fullCount": int(st.comm_table_full_cnt),
+        },
     }
 
     # Seen devices registry
     seen_devices = []
     for i in range(st.num_seen_devices):
         dev = {
-            "hostName": bytes(st.seen_host_name[i]).split(b"\x00", 1)[0].decode("utf-8", errors="replace"),
-            "ipAddr": bytes(st.seen_ip_addr[i]).split(b"\x00", 1)[0].decode("utf-8", errors="replace"),
-            "sshUser": bytes(st.seen_ssh_user[i]).split(b"\x00", 1)[0].decode("utf-8", errors="replace"),
+            "hostName": bytes(st.seen_host_name[i]).split(b"\x00", 1)[0].decode(
+                "utf-8", errors="replace"),
+            "ipAddr": bytes(st.seen_ip_addr[i]).split(b"\x00", 1)[0].decode(
+                "utf-8", errors="replace"),
+            "sshUser": bytes(st.seen_ssh_user[i]).split(b"\x00", 1)[0].decode(
+                "utf-8", errors="replace"),
             "roles": int(st.seen_roles[i]),
             "isConfigured": int(st.seen_is_configured[i]),
-            "libVersion": f"{st.seen_lib_version_major[i]}.{st.seen_lib_version_minor[i]}.{st.seen_lib_version_patch[i]}",
+            "libVersion": (f"{st.seen_lib_version_major[i]}."
+                           f"{st.seen_lib_version_minor[i]}."
+                           f"{st.seen_lib_version_patch[i]}"),
             "versionMismatch": int(st.seen_version_mismatch[i]),
             "updateMethods": int(st.seen_update_methods[i]),
             "lastSeenNs": int(st.seen_last_seen_ns[i]),

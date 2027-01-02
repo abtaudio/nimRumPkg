@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -501,10 +501,9 @@ def push_device_config(hostname: str, filename: str, content: str,
         Dict with 'ok' or 'error'.
     """
     import tempfile
-    tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False)
-    try:
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False) as tmp:
         tmp.write(content)
-        tmp.close()
+    try:
 
         # SCP to device /tmp
         rc, err = scp_to_device(

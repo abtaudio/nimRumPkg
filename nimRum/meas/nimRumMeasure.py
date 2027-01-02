@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -46,7 +46,13 @@ class NIMRUM_MEAS():
         self.dataFileName = os.path.join(self.cfg['resultFolder'], "nimRumMeas.wav")
 
         if self.cfg['measMode'] == 'synchErr':
-            self.measType = nimRumMeasSpikes.NIMRUM_MEAS_SPIKES(capRate=self.cfg['sampleRate'], maxTime_sec=60*60, maxInt=self.cfg['maxInt'], resultFolder=self.cfg['resultFolder'], verbose=self.cfg.get('verbose', False))
+            self.measType = nimRumMeasSpikes.NIMRUM_MEAS_SPIKES(
+                capRate=self.cfg['sampleRate'],
+                maxTime_sec=60*60,
+                maxInt=self.cfg['maxInt'],
+                resultFolder=self.cfg['resultFolder'],
+                verbose=self.cfg.get('verbose', False),
+            )
         else:
             print("ERROR: Unknown measure type: {}".format(self.cfg['measMode']))
 
@@ -68,8 +74,10 @@ class NIMRUM_MEAS():
         self.measType.add(indata)
 
     def storeData(self):
-        wavio.write(self.dataFileName, self.data, self.cfg['sampleRate'], sampwidth=self.cfg['sampW'])
-        print("Stored: {} (Rate:{} SampleSize:{} Shape:{} )".format(self.dataFileName, self.cfg['sampleRate'], self.cfg['sampW'], self.data.shape))
+        wavio.write(self.dataFileName, self.data, self.cfg['sampleRate'],
+                    sampwidth=self.cfg['sampW'])
+        print("Stored: {} (Rate:{} SampleSize:{} Shape:{} )".format(
+            self.dataFileName, self.cfg['sampleRate'], self.cfg['sampW'], self.data.shape))
 
     def storeResult(self):
         self.measType.storeResult()
@@ -79,13 +87,22 @@ def getCfg():
 
     parser.add_argument('--listDevices', '-l', action="store_true", help='List audio devices')
     parser.add_argument('--device', '-d', default=0, help='Input device ID')
-    parser.add_argument('--interval', '-i', type=float, default=1.0, help='Capture interval: Seconds')
-    parser.add_argument('--sampleRate', '-f', type=float, default=48000, help='Sample rate: 0=Use device default')
-    parser.add_argument('--sampleSize', '-s', type=str, default='int32', help='Sample size: float32|int32|int16|int8|uint8')
-    parser.add_argument('--measMode', '-m', type=str, default='synchErr', help='Meaure mode: synchErr|chirp|...')
-    parser.add_argument('--verbose', '-v', action="store_true", help='Print every rejected spike candidate. Off by default: it is a large share of the log, and the counts are summarised at each store anyway')
-    parser.add_argument('--storeData', '-S',  action="store_true", help='Store all collected data to file')
-    parser.add_argument('--resultFolder', '-R',  default='/home/pi/LOGS', help='Folder where measurements are stored')
+    parser.add_argument('--interval', '-i', type=float, default=1.0,
+                        help='Capture interval: Seconds')
+    parser.add_argument('--sampleRate', '-f', type=float, default=48000,
+                        help='Sample rate: 0=Use device default')
+    parser.add_argument('--sampleSize', '-s', type=str, default='int32',
+                        help='Sample size: float32|int32|int16|int8|uint8')
+    parser.add_argument('--measMode', '-m', type=str, default='synchErr',
+                        help='Meaure mode: synchErr|chirp|...')
+    parser.add_argument('--verbose', '-v', action="store_true",
+                        help='Print every rejected spike candidate. Off by default: it is a '
+                             'large share of the log, and the counts are summarised at each '
+                             'store anyway')
+    parser.add_argument('--storeData', '-S',  action="store_true",
+                        help='Store all collected data to file')
+    parser.add_argument('--resultFolder', '-R',  default='/home/pi/LOGS',
+                        help='Folder where measurements are stored')
 
     args = parser.parse_args()
 
@@ -156,7 +173,8 @@ def main():
 
     blockSize = int(cfg['sampleRate'] * cfg['interval'])
 
-    with sounddevice.InputStream(device=cfg['device'], channels=2, dtype=cfg['sampleSize'], callback=callBack,
+    with sounddevice.InputStream(device=cfg['device'], channels=2, dtype=cfg['sampleSize'],
+                        callback=callBack,
                         blocksize=blockSize, samplerate=cfg['sampleRate']):
         while run:
             # NOT `pass`. A bare spin here burns a full core and, worse, holds

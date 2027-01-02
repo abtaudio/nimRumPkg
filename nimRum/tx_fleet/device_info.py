@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -93,7 +93,7 @@ info['nimrum_version'] = m.group(1) if m else ''
 # Uptime
 info['uptime'] = os.popen('uptime -p 2>/dev/null').read().strip()
 print(json.dumps(info))
-"""
+"""  # noqa: E501 - script text sent verbatim to devices; wrapping changes it
 
 
 def collect_device_info(hostname: str, timeout: int = 15) -> Dict:

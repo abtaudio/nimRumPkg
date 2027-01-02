@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -28,18 +28,16 @@ import logging
 
 from flask import Blueprint, jsonify, request, send_from_directory
 
+import nimRum.tx_fleet.network_survey as _survey
+from nimRum.common.nimRumSSH import configure as _ssh_configure
 from nimRum.tx_webui.app import _SSH_KEY_PATH, STATIC_DIR, _device_registry
 
 logger = logging.getLogger(__name__)
 
 network_bp = Blueprint('network_bp', __name__)
 
-import nimRum.tx_fleet.network_survey as _survey
-
 # routes_system also configures this, but do not depend on another blueprint's
 # import order for it. nimRumSSH.configure is idempotent.
-from nimRum.common.nimRumSSH import configure as _ssh_configure
-
 _ssh_configure(_device_registry, _SSH_KEY_PATH)
 
 

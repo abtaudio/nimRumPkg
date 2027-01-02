@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -209,7 +209,14 @@ class nimRumTx(nimRumPyCommon.nimRumPyCommon):
         elif cmd == "setSource":
             txLib.c_nimRumAudioSourceRx_setActiveSourceId(req.get("sourceId", 0))
         elif cmd == "setLatency":
-            self.cfg.latency = req.get("val", self.cfg.latency)
+            # Persisted, so txConfig.yaml always holds what the user last set.
+            try:
+                self.cfg.set_latency(req.get("val"))
+            except ValueError as e:
+                return {"error": str(e)}
+            except OSError as e:
+                return {"error": "latency not saved to {}: {}".format(
+                    self.cfg.configFile, e)}
             self.latencySet()
         elif cmd == "setSceneMute":
             cli_ids = req.get("cliIds", [])

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,6 +20,7 @@
 # AbtAudio AB without those libraries being subject to the GPL-3.0.
 
 import collections
+import multiprocessing
 import os
 import statistics
 import time
@@ -28,6 +29,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import wavio
+
+from nimRum.meas import nimRumMeasJitter
 
 # Largest step in synchDiffTime_us, between one accepted sample and the next,
 # that can still be one continuous measurement of the same speaker pair.
@@ -63,6 +66,14 @@ MISPAIR_LEVEL_LIMIT_US = 2000
 # if the measurement genuinely relevels, the reference follows within half a
 # window.
 MISPAIR_LEVEL_WINDOW = 60
+
+# The timescale plot (TDEV / peak-to-peak against tau) needs far more history
+# than the time plot: the error that matters sits at minutes to an hour, and
+# reading an hour-scale point needs several hours of record. So it keeps its own
+# buffer, independent of maxTime_sec, at one float pair per spike (~1.4 MB/day).
+JITTER_KEEP_S = 24 * 3600
+JITTER_WINDOWS = ((3600, "last 1 h"), (6 * 3600, "last 6 h"), (24 * 3600, "last 24 h"))
+JITTER_MIN_SAMPLES = 300      # below this a window is not plotted
 
 class NIMRUM_MEAS_SPIKES():
     """Spike-pair timing measurement between two ADC channels.
@@ -196,6 +207,12 @@ class NIMRUM_MEAS_SPIKES():
 
         self.maxTime_sec = maxTime_sec # To limit size of stored data
         self.currentTime_sec = 0.0
+        # _limitdata() rebases synchDiff_X to its first kept sample; this keeps
+        # the total, so the jitter buffer below has a time axis that never moves.
+        self.timeBase_sec = 0.0
+        self.jitterT = collections.deque()
+        self.jitterY = collections.deque()
+        self.jitterProc = None
 
         self.storeInterval_sec = 10*60
 
@@ -204,6 +221,8 @@ class NIMRUM_MEAS_SPIKES():
         if resultFolder is None:
             resultFolder = str(Path.home())
         self.plotFileName = os.path.join(resultFolder, plotFileName)
+        self.jitterFileName = os.path.join(
+            resultFolder, self.plotTitle.split(" - ")[0].replace(" ", "_") + "_-_Jitter.pdf")
         self.plotLabel = "Px VS Py"
 
         self.lastStorageTime = time.time()
@@ -294,7 +313,8 @@ class NIMRUM_MEAS_SPIKES():
         ax1 = plt.subplot(111)
         ax1.clear()
 
-        ax1.plot(self.synchDiff_X, self.synchDiff_Y, label=self.plotLabel, color="black")#, marker=".")
+        ax1.plot(self.synchDiff_X, self.synchDiff_Y, label=self.plotLabel,
+                 color="black")#, marker=".")
 
         ax1.set_title(self.plotTitle)
         ax1.set_xlabel("Time [s]")
@@ -331,6 +351,38 @@ class NIMRUM_MEAS_SPIKES():
             np.save(f, self.synchDiff_Y)
 
         print("Stored: {} and {}".format(self.plotFileName, npyFileName))
+        self._storeJitter()
+
+    def _keepForJitter(self, t_sec, y_us):
+        """Append one accepted sample to the jitter buffer, dropping what is too old."""
+        self.jitterT.append(t_sec)
+        self.jitterY.append(y_us)
+        while self.jitterT and (t_sec - self.jitterT[0]) > JITTER_KEEP_S:
+            self.jitterT.popleft()
+            self.jitterY.popleft()
+
+    def _storeJitter(self):
+        """Render the timescale plot in a child process.
+
+        Not in this process: storeResult() already runs inside the capture path
+        and starves the audio callback while it renders (see storeGap). A day of
+        samples is far more work than the time plot, so it is forked onto
+        another core at low priority, and skipped if the previous one is still
+        running rather than queued.
+        """
+        if self.jitterProc is not None and self.jitterProc.is_alive():
+            print("Jitter plot: previous render still running, skipped")
+            return
+        if len(self.jitterT) < JITTER_MIN_SAMPLES:
+            return
+        ctx = multiprocessing.get_context("fork")
+        self.jitterProc = ctx.Process(
+            target=_renderJitter,
+            args=(self.jitterFileName, np.array(self.jitterT), np.array(self.jitterY),
+                  self.plotTitle),
+            daemon=True,
+        )
+        self.jitterProc.start()
 
     def _limitdata(self):
         """
@@ -338,6 +390,7 @@ class NIMRUM_MEAS_SPIKES():
         In case not spikes detected for a long time, or at least 20 data points
         """
         while (self.currentTime_sec > self.maxTime_sec) and (len(self.synchDiff_X) > 20):
+            self.timeBase_sec += self.synchDiff_X[0]
             self.currentTime_sec -= self.synchDiff_X[0]
             self.synchDiff_X -= self.synchDiff_X[0]
 
@@ -522,6 +575,7 @@ class NIMRUM_MEAS_SPIKES():
         timestamp_sec = self.currentTime_sec + float(capRIdx) / float(self.capRate)
         self.synchDiff_X = np.append(self.synchDiff_X, timestamp_sec)
         self.synchDiff_Y = np.append(self.synchDiff_Y, synchDiff_us)
+        self._keepForJitter(self.timeBase_sec + timestamp_sec, synchDiff_us)
 
         self.sampleN += 1
         self.lastAcceptTime = time.time()
@@ -625,6 +679,29 @@ class NIMRUM_MEAS_SPIKES():
         return (idx + frac) * time_per_sample
 
 
+
+
+def _renderJitter(path, t_sec, y_us, title):
+    """Child process: TDEV and peak-to-peak per window, written to path."""
+    try:
+        os.nice(10)
+        results = []
+        prev_span = 0.0
+        for length_s, label in JITTER_WINDOWS:
+            keep = t_sec >= (t_sec[-1] - length_s)
+            if keep.sum() < JITTER_MIN_SAMPLES:
+                continue
+            span = float(t_sec[keep][-1] - t_sec[keep][0])
+            if span < 1.5 * prev_span:
+                continue          # no more history than the shorter window
+            prev_span = span
+            r = nimRumMeasJitter.analyse(t_sec[keep], y_us[keep])
+            results.append(("{} ({:.1f} h)".format(label, span / 3600.0), r))
+        if results:
+            nimRumMeasJitter.plot(path, results, title + " - timing error per timescale")
+            print("Stored: {}".format(path))
+    except Exception as e:  # a failed plot must never take the measurement down
+        print("Jitter plot failed: {}".format(e))
 
 
 def main():

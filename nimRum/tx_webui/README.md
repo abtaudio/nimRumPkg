@@ -142,7 +142,8 @@ Commands:
 - `{"cmd": "setMainVolume", "val": 75}` — Set master volume (clears temporary mute)
 - `{"cmd": "muteToggle"}` — Toggle temporary mute, same as mute on the IR remote
 - `{"cmd": "setSource", "sourceId": 1}` — Switch active source
-- `{"cmd": "setLatency", "val": 50000}` — Set latency in µs
+- `{"cmd": "setLatency", "val": 50000}` — Set latency in µs (integer); also written to
+  `latency_us` in txConfig.yaml, so it survives a TX restart
 - `{"cmd": "setSceneMute", "cliIds": [0,1], "mute": true}` — Explicitly set scene mute
 - `{"cmd": "setSceneMuteToggle", "cliIds": [0,1]}` — Toggle scene mute (sync-then-toggle)
 - `{"cmd": "setGroups", "groups": [[0,1],[2],[3,4]]}` — Update group membership

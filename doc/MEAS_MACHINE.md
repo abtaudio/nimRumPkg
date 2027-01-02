@@ -62,6 +62,17 @@ synchDiffTime_us:  527  Mean:  519  DistanceToMean:    8 Diff R/L:  -4/ -9 ...
 `synchDiffTime_us` is the inter-speaker offset. Watch its **spread**, not its
 absolute value — a constant offset is calibration, a varying one is a sync problem.
 
+Every 10 minutes it also writes, into the `-R` folder:
+
+- `Synch_Diff_-_Px_VS_Py.pdf` and `.npy`: the offset over the last hour.
+- `Synch_Diff_-_Jitter.pdf`: the timing error per timescale, for the last 1, 6 and
+  24 hours. TDEV is the rms error left after averaging over tau; the peak-to-peak
+  panel shows the worst window and the p95 window, against a ±50 µs budget
+  (100 µs peak-to-peak). It tells fast noise (small at short tau) from slow wander
+  (growing with tau), which the time plot cannot. Rendered in a separate low-priority
+  process so it does not disturb the capture. It shows inter-speaker timing, not the
+  sample-clock jitter of a DAC, which is picoseconds and needs an audio analyzer.
+
 ### Notes that will save you time
 
 - If run from systemd, use `Environment=PYTHONUNBUFFERED=1` and write stdout to a

@@ -5,6 +5,29 @@ exhaustive commit log — see the git history for every change.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.10.0]
+
+Ships nimRumLib 3.10.0. Update TX and every receiver together: the status
+interface between the library and the Python package changed.
+
+### Added
+- Web UI: how long ago each speaker last replied, instead of a guess at "Lost".
+- Web UI: how many devices TX hears, and a warning when there are more devices
+  sending to TX than it can keep track of.
+- Web UI: an alarm when the selected source is silent.
+
+### Changed
+- Source selection: the most recent event wins. A source picked in the Web UI
+  is no longer locked in, and an S/PDIF input whose signal comes back asks to
+  become the active source again.
+- A latency change made at runtime is saved to `txConfig.yaml`.
+- Values in `txConfig.yaml` that would stop TX from starting are rejected when
+  saving from the Web UI, and tolerated when loading.
+- Better synchronization right after start-up.
+
+### Fixed
+- Too many devices on the network could corrupt TX's memory.
+
 ## [2.9.0]
 
 Ships nimRumLib 3.9.0.

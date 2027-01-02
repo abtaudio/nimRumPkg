@@ -1,4 +1,4 @@
-# Copyright (C) 2021-2026 AbtAudio AB
+# Copyright (C) 2021-2027 AbtAudio AB
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -99,7 +99,9 @@ class nimRumRotaryEnc:
                 self.direction = "L"
             elif newState == "10": # Turned right 1
                 self.direction = "R"
-            elif newState == "00": # Skipped an intermediate 01 or 10 state, but if we know direction then a turn is complete
+            elif newState == "00":
+                # Skipped an intermediate 01 or 10 state, but if we know direction
+                # then a turn is complete
                 if self.direction == "L":
                     self.value = self.value - 1
                     if self.callback is not None:
